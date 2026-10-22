@@ -7,6 +7,9 @@ Headless CLI for Utrecht University platforms, logged in with your Solis-id:
   lists courses, assignments, deadlines, grades and announcements.
 - **[Konjoin](https://uu.konjoin.nl)** (`uu konjoin`): lists and searches research,
   thesis and internship projects, shows a project's details and exports them all to JSON.
+- **[GitLab](https://git.science.uu.nl)** (`uu gitlab`): the Faculty of Science's GitLab:
+  lists your projects, creates an empty private project for an existing repo and adds your
+  public SSH key.
 - **Journal articles** (`uu papers`): opens an article through UU's library in a browser
   window and saves the PDF you, or the window itself, open there, or downloads Elsevier
   articles through Elsevier's API.
@@ -19,6 +22,7 @@ flowchart LR
     cli["uu-brightspace-cli<br/>one UU login, one shared session"] --> brightspace["Brightspace<br/>uu brightspace …"]
     cli --> konjoin["Konjoin<br/>uu konjoin …"]
     cli --> papers["Articles through UU's library<br/>uu papers …"]
+    cli --> gitlab["GitLab, own Solis-ID sign-in<br/>uu gitlab …"]
 ```
 
 ## Features
@@ -178,6 +182,28 @@ Konjoin shows every logged-in user each person's email address and organisation 
 JSON output (`--json`, `export`) leaves both out, so an export isn't a list of everyone's
 contact details; add `--keep-contact-details` if you need them.
 
+### GitLab
+
+```sh
+uu gitlab login                               # Log in with your Solis-id and password
+uu gitlab projects                            # Your projects, with their SSH addresses
+uu gitlab create thesis                       # An empty private project, for an existing repo
+uu gitlab add-key                             # Add ~/.ssh/id_ed25519.pub to your account
+```
+
+This is the Faculty of Science's GitLab at `git.science.uu.nl`, primarily for the
+faculty's staff and students; others need a guest account, which a staff member requests.
+It doesn't use UU's login page: its own sign-in has a Solis-ID tab that checks your
+Solis-id and password, without a code from your authenticator app. So a login to another
+service doesn't carry over, and `save-creds` without a TOTP secret is enough.
+`--auth browser` opens that sign-in page in a window instead; you need it when you've
+turned on GitLab's own two-factor login.
+
+`create` makes a private project without a README, so the first push of an existing repo
+goes in as it is, and prints the `git remote add` line for it. With `--visibility internal`
+everyone who can log in to this GitLab sees it. `add-key` only reads a `.pub` file and
+opens no other, so a private key can't be sent by mistake. Optional: `UU_GITLAB_URL`.
+
 ### Articles
 
 ```sh
@@ -284,11 +310,13 @@ src/uu_cli/
   services/
     brightspace/       api.py (token, /d2l/api), commands.py, sync.py, sheets.py, cli.py
     konjoin/           api.py (/api/project), commands.py, cli.py
+    gitlab/            api.py (/api/v4 from a GitLab page, with its CSRF token),
+                       commands.py (its own Solis-ID sign-in), cli.py
     papers/            library.py (the proxy, in a window), elsevier.py (the API),
                        articles.py (DOIs, saved PDFs), cli.py
 brightspace-cli.py     the old entry point, kept for existing scripts and the Docker image
 tests/                 pytest suite; fake_uu.py is an offline stand-in for UU's login,
-                       SURFconext, Brightspace, Konjoin and the library proxy
+                       SURFconext, Brightspace, Konjoin, the library proxy and GitLab
 ```
 
 A new platform is a package under `services/` with a `cli.py` exposing `main(argv, prog)`,
