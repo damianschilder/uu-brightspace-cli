@@ -17,7 +17,7 @@ import base64
 import json
 import re
 import time
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 import pyotp
 
@@ -147,6 +147,13 @@ CITATION_PDF = '<meta name="citation_pdf_url" content="{url}">'
 ARTICLE_PDF = b"%PDF-1.7\n% fake article\n"
 ISSUE_ZIP = b"PK\x03\x04% fake issue\n"
 
+# Scopus's results page behind the proxy, trimmed to its Export button; the export carries the query.
+SCOPUS_RESULTS = '<h1>Scopus: {n} documents found</h1><a id="export" href="/scopus/export?s={s}">Export</a>'
+
+
+def scopus_csv(query: str) -> bytes:
+    return f'"Title","Query"\n"A fake hit","{query}"\n'.encode()
+
 # GitLab's sign-in page with its Solis-ID tab (LDAP), as served on 22-10-2026: GitLab's script
 # renders the password field into the placeholder after the page loads.
 GITLAB_SIGN_IN = """<head><meta name="csrf-token" content="{csrf}"></head>
@@ -246,6 +253,9 @@ class FakeUU:
         self.citation_pdf_url: str | None = "/article/main.pdf"  # the page's tag for search engines
         self.clicks_pdf = True      # you, at the window, click "View PDF" (when by_hand)
         self.clicks_issue = False   # you click "Download full issue" instead
+        self.clicks_export = True   # you click Export on Scopus's results (when by_hand)
+        self.scopus_queries: list[str] = []  # the queries Scopus's results page was opened with
+        self.after_library_login = f"{LIBRARY}/article"  # where the proxy sends you after UU's login
         self.elsewhere: list[str] = []  # requests for hosts this fake doesn't serve (aborted)
         self.gitlab_logins = 0      # completed sign-ins at GitLab
         self.gitlab_two_factor = False  # you turned on GitLab's own two-factor login
@@ -385,6 +395,14 @@ class FakeUU:
         logged_in = "ezproxy=" in _cookies(req)
         if path == "/login":
             self.library_links.append(url.query)
+            # EZproxy takes everything after url= as the address, its own query included.
+            raw_target = url.query.split("url=", 1)[1] if "url=" in url.query else ""
+            if urlparse(raw_target).netloc == "www.scopus.com":
+                query = urlparse(raw_target).query
+                self.scopus_queries.append(parse_qs(query).get("s", [""])[0])
+                self.after_library_login = f"{LIBRARY}/scopus/results?{query}"
+                return _redirect(route, self.after_library_login if logged_in
+                                 else f"{IDP}/nidp/app/login?sp=library")
             target = urlparse(parse_qs(url.query).get("url", [""])[0])
             if logged_in and target.path.endswith(".pdf"):  # a publisher's PDF, proxied
                 return _redirect(route, f"{LIBRARY}{target.path}")
@@ -393,9 +411,19 @@ class FakeUU:
             return _redirect(route, f"{IDP}/nidp/app/login?sp=library")
         if path == "/Shibboleth.sso/SAML2/POST":
             self.library_logins += 1
-            return _redirect(route, f"{LIBRARY}/article", cookie="ezproxy=l1b; Path=/")
+            return _redirect(route, self.after_library_login, cookie="ezproxy=l1b; Path=/")
         if not logged_in:
             return route.fulfill(status=403, body="not logged in at the proxy")
+        if path == "/scopus/results":
+            s = parse_qs(url.query).get("s", [""])[0]
+            you = "<script>setTimeout(() => document.getElementById('export').click(), 300)</script>"
+            page = SCOPUS_RESULTS.format(n=1, s=quote(s, safe=""))
+            return _html(route, page + (you if by_hand and self.clicks_export else ""))
+        if path == "/scopus/export":
+            return route.fulfill(status=200, body=scopus_csv(parse_qs(url.query).get("s", [""])[0]), headers={
+                "Content-Type": "text/csv",
+                "Content-Disposition": 'attachment; filename="scopus.csv"',
+            })
         if path == "/article":
             meta = CITATION_PDF.format(url=self.citation_pdf_url) if self.citation_pdf_url else ""
             # You, at the window: click "View PDF", or "Download full issue".

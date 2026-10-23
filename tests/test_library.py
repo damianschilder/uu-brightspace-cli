@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
+import datetime
 import json
 import os
 import sys
 import time
 from types import SimpleNamespace
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 
-from fake_uu import ARTICLE_PDF, ISSUE_ZIP
+from fake_uu import ARTICLE_PDF, ISSUE_ZIP, scopus_csv
 from uu_cli.services.brightspace.cli import main as brightspace
-from uu_cli.services.library import articles, elsevier, proxy
+from uu_cli.services.library import articles, elsevier, proxy, scopus
 from uu_cli.services.library.cli import main as library
 
 DOI = "10.1016/j.knosys.2025.113564"
@@ -152,7 +154,7 @@ def test_ctrl_c_is_not_hidden_by_the_window_closing(tmp_path, monkeypatch):
         proxy.open_article(None, f"https://doi.org/{DOI}", tmp_path, DOI)
 
 
-@pytest.mark.parametrize("argv", [["open", DOI], ["get", DOI], ["watch"]])
+@pytest.mark.parametrize("argv", [["open", DOI], ["get", DOI], ["watch"], ["scopus", "TITLE(x)"]])
 def test_the_window_needs_a_screen(argv, monkeypatch, capsys):
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.delenv("DISPLAY", raising=False)
@@ -304,6 +306,75 @@ def test_watch_logs_what_it_kept_when_no_pdf_came(window, fake_uu, state, wanted
     assert code == 0, err
     assert (state / "watch.log").read_text() == (
         f"{DOI}\tno PDF; kept {(state / 'issue_12.zip').resolve()}\n")
+
+
+# ── uu library scopus: a search through the proxy, you export ─────────────────
+
+QUERY = 'TITLE-ABS-KEY("defeasible rule*" AND aspic*)'
+
+
+@pytest.fixture
+def today():
+    return f"{datetime.date.today():%Y-%m-%d}"
+
+
+@pytest.mark.browser
+def test_scopus_opens_the_query_through_the_library_and_saves_your_export(window, fake_uu, state, today,
+                                                                          monkeypatch, capsys):
+    monkeypatch.setattr(scopus, "WINDOW_TIMEOUT_S", 2)
+
+    code, out, err = run(library, ["scopus", QUERY, "-o", str(state)], capsys)
+
+    assert code == 0, err
+    export = state / f"scopus-{today}.csv"
+    assert export.read_bytes() == scopus_csv(QUERY)
+    assert (state / "scopus.log").read_text() == f"{today}\t{QUERY}\t{export.name}\n"
+    assert fake_uu.scopus_queries == [QUERY] and fake_uu.library_logins == 1
+    assert f"Saved: {export}" in out
+    assert f"[SCOPUS] 1/1: {QUERY}" in err and "[SCOPUS] Download: scopus.csv" in err
+    assert len(window) == 1 and not window[0].browser.is_connected()
+
+
+@pytest.mark.browser
+def test_scopus_runs_each_query_of_a_file_in_its_own_window(window, fake_uu, state, today, monkeypatch,
+                                                            capsys):
+    monkeypatch.setattr(scopus, "WINDOW_TIMEOUT_S", 2)
+    queries = state / "queries.txt"
+    queries.write_text(f"# gap 1\n{QUERY}\n\n# gap 3\nTITLE-ABS-KEY(enthymeme*)\n")
+
+    code, _, err = run(library, ["scopus", "--queries", str(queries), "-o", str(state)], capsys)
+
+    assert code == 0, err
+    assert (state / "scopus.log").read_text() == (f"{today}\t{QUERY}\tscopus-{today}.csv\n"
+                                                  f"{today}\tTITLE-ABS-KEY(enthymeme*)\tscopus-{today}-2.csv\n")
+    assert len(window) == 2 and fake_uu.library_logins == 1  # the second window keeps the login
+    assert "[SCOPUS] Done: 2 file(s) for 2 queries" in err
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("window", [False], indirect=True)
+def test_scopus_without_an_export_says_so(window, fake_uu, state, monkeypatch, capsys):
+    monkeypatch.setattr(scopus, "WINDOW_TIMEOUT_S", 1)
+
+    code, _, err = run(library, ["scopus", QUERY, "-o", str(state)], capsys)
+
+    assert code == 1 and "No export saved for this query" in err
+    assert not (state / "scopus.log").exists()
+
+
+@pytest.mark.parametrize("argv", [["scopus"], ["scopus", QUERY, "--queries", "q.txt"]])
+def test_scopus_wants_one_query_or_a_file(argv, monkeypatch, capsys):
+    monkeypatch.setenv("DISPLAY", ":0")
+
+    code, _, err = run(library, argv, capsys)
+
+    assert code == 2 and "give one query, or --queries" in err
+
+
+def test_the_scopus_address_carries_the_whole_query():
+    url = scopus.results_url(QUERY)
+    assert url.startswith("https://www.scopus.com/results/results.uri?") and "&" not in url.split("&s=")[1]
+    assert parse_qs(urlparse(url).query)["s"] == [QUERY]
 
 
 # ── uu library elsevier: Elsevier's API ────────────────────────────────────────

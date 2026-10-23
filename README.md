@@ -195,6 +195,8 @@ uu library open https://link.springer.com/article/… -o papers/
 uu library get 10.1016/j.knosys.2025.113564          # The same window, which opens the PDF itself
 uu library watch -o papers/                          # get, for each DOI an AI agent adds to papers/wanted.txt
 uu library elsevier 10.1016/j.knosys.2025.113564     # Elsevier's API (needs ELSEVIER_API_KEY)
+uu library scopus 'TITLE-ABS-KEY(aspic*)' -o lit/    # Scopus through UU's library; your exports are saved
+uu library scopus --queries queries.txt -o lit/      # One window per query in the file
 ```
 
 `uu papers`, the old name, still works.
@@ -259,6 +261,18 @@ API key at [dev.elsevier.com](https://dev.elsevier.com/apikey/manage) and set
 the request as UU's, from UU's network (on campus or eduroam). Elsewhere it needs an
 institutional token (`ELSEVIER_INSTTOKEN`), which only the library can request. The CLI
 checks access first and says so when there is none.
+
+`scopus` searches Scopus, Elsevier's citation database, through the same proxy and
+window. It opens the results page with your query in its address (an advanced search,
+`TITLE-ABS-KEY(…)` and the rest of Scopus's syntax) and prints the query too, to paste
+into the advanced search if Scopus doesn't take it from the address. You look at the
+hits and click Export as on any other day: every file you download in the window (CSV,
+RIS, BibTeX) is saved as `scopus-<date>.<ext>`, and `scopus.log` in the same folder gets
+a line per file with the date, the query and the file name. Close the window when you're
+done. `--queries` takes a file with one query per line (`#` starts a comment) and opens a
+window for each in turn, with one login for all of them, so an agent can write the
+queries and you run them. Scopus's terms forbid scripts that harvest it, so the CLI never
+pages through results or exports anything itself; its API needs a key plus UU's network.
 
 UU's licences allow scholarly and personal use, not systematically downloading large
 parts of the material ([conditions of use](https://www.uu.nl/en/university-library/searching-for-literature/conditions-of-use-electronic-journals-e-books-en-databases)),

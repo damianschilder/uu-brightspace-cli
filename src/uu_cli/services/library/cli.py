@@ -11,7 +11,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 from uu_cli import auth, browser, paths
-from uu_cli.services.library import articles, elsevier, proxy
+from uu_cli.services.library import articles, elsevier, proxy, scopus
 
 # Between two articles from Elsevier's API: one researcher's pace, not a crawler's.
 PAUSE_S = 1.0
@@ -198,7 +198,47 @@ def cmd_elsevier(args) -> int:
     return 1 if failed else 0
 
 
-COMMANDS = {"open": cmd_open, "get": cmd_get, "watch": cmd_watch, "elsevier": cmd_elsevier}
+def cmd_scopus(args) -> int:
+    """Search Scopus through UU's library in a window; the exports you make there are saved."""
+    if not _has_screen(args.cmd):
+        return 1
+    if bool(args.query) == bool(args.queries):
+        print("ERROR: give one query, or --queries with a file of them (one per line).", file=sys.stderr)
+        return 2
+    queries = [args.query] if args.query else _lines(Path(args.queries))
+    if not queries:
+        print(f"ERROR: no queries in {args.queries} (blank lines and # comments are skipped).",
+              file=sys.stderr)
+        return 2
+    out = Path(args.output)
+    total = 0
+    for n, query in enumerate(queries, 1):
+        print(f"[SCOPUS] {n}/{len(queries)}: {_printable(query)}", file=sys.stderr)
+        print("[SCOPUS] Log in if UU asks. If the advanced search doesn't show this query, paste it "
+              f"there. Click Export for the hits you want; every file is saved to {out}/. Close the "
+              "window when you're done.", file=sys.stderr)
+        with sync_playwright() as pw:
+            ctx = browser.launch(pw, args.session_dir)
+            try:
+                saved = scopus.search(ctx, query, out)
+            finally:
+                browser.save_session(ctx, args.session_dir)
+        total += len(saved)
+        if not saved:
+            print("[SCOPUS] No export saved for this query.", file=sys.stderr)
+    plural = "query" if len(queries) == 1 else "queries"
+    print(f"[SCOPUS] Done: {total} file(s) for {len(queries)} {plural}; {out / scopus.LOG} lists them.",
+          file=sys.stderr)
+    return 0 if total else 1
+
+
+def _printable(text: str) -> str:
+    """text as the terminal may show it: printable characters only, so it can't send escape codes."""
+    return "".join(c if c.isprintable() else "?" for c in text)
+
+
+COMMANDS = {"open": cmd_open, "get": cmd_get, "watch": cmd_watch, "elsevier": cmd_elsevier,
+            "scopus": cmd_scopus}
 
 
 def _window_args(sp: argparse.ArgumentParser) -> None:
@@ -238,6 +278,16 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> None:
                                          "(ELSEVIER_API_KEY; full text from UU's network)")
     el.add_argument("articles", nargs="+", help="DOIs of Elsevier articles")
     el.add_argument("-o", "--output", default=".", help="Folder for the PDFs (default: here)")
+
+    sc = sub.add_parser("scopus", help="Search Scopus through UU's library in a browser window; "
+                                       "the exports you make there (CSV, RIS, BibTeX) are saved")
+    sc.add_argument("query", nargs="?", help="An advanced-search query, e.g. TITLE-ABS-KEY(aspic*)")
+    sc.add_argument("--queries", help="A file with one query per line, each in its own window "
+                                      "(blank lines and # comments are skipped)")
+    sc.add_argument("-o", "--output", default=".",
+                    help=f"Folder for the exports and {scopus.LOG} (default: here)")
+    sc.add_argument("--session-dir", default=str(paths.SESSION_DIR),
+                    help="Browser profile, shared with the other services (one UU login)")
 
     args = p.parse_args(argv)
     sys.exit(COMMANDS[args.cmd](args))
