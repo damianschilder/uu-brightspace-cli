@@ -254,6 +254,7 @@ class FakeUU:
         self.clicks_pdf = True      # you, at the window, click "View PDF" (when by_hand)
         self.clicks_issue = False   # you click "Download full issue" instead
         self.clicks_export = True   # you click Export on Scopus's results (when by_hand)
+        self.export_dialog = False  # Scopus saves the export through the browser's save dialog
         self.scopus_queries: list[str] = []  # the queries Scopus's results page was opened with
         self.after_library_login = f"{LIBRARY}/article"  # where the proxy sends you after UU's login
         self.elsewhere: list[str] = []  # requests for hosts this fake doesn't serve (aborted)
@@ -417,6 +418,12 @@ class FakeUU:
         if path == "/scopus/results":
             s = parse_qs(url.query).get("s", [""])[0]
             you = "<script>setTimeout(() => document.getElementById('export').click(), 300)</script>"
+            if self.export_dialog:  # the page fetches the export and writes it through the dialog
+                you = ("<script>setTimeout(async () => {"
+                       " const csv = await (await fetch(document.getElementById('export').href)).text();"
+                       " const file = await showSaveFilePicker({suggestedName: 'scopus.csv'});"
+                       " const w = await file.createWritable(); await w.write(csv); await w.close();"
+                       " }, 300)</script>")
             page = SCOPUS_RESULTS.format(n=1, s=quote(s, safe=""))
             return _html(route, page + (you if by_hand and self.clicks_export else ""))
         if path == "/scopus/export":

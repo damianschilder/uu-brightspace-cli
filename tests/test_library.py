@@ -352,6 +352,19 @@ def test_scopus_runs_each_query_of_a_file_in_its_own_window(window, fake_uu, sta
 
 
 @pytest.mark.browser
+def test_scopus_saves_an_export_that_comes_through_the_save_dialog(window, fake_uu, state, today, monkeypatch,
+                                                                  capsys):
+    fake_uu.export_dialog = True
+    monkeypatch.setattr(scopus, "WINDOW_TIMEOUT_S", 2)
+
+    code, _, err = run(library, ["scopus", QUERY, "-o", str(state)], capsys)
+
+    assert code == 0, err
+    assert (state / f"scopus-{today}.csv").read_bytes() == scopus_csv(QUERY)
+    assert "[SCOPUS] Download: scopus.csv" in err
+
+
+@pytest.mark.browser
 @pytest.mark.parametrize("window", [False], indirect=True)
 def test_scopus_without_an_export_says_so(window, fake_uu, state, monkeypatch, capsys):
     monkeypatch.setattr(scopus, "WINDOW_TIMEOUT_S", 1)

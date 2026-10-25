@@ -31,6 +31,40 @@ LOG = "scopus.log"
 # How long the window stays open: a search with a few exports takes longer than one article.
 WINDOW_TIMEOUT_S = 1800
 
+# Turns the browser's save dialog (showSaveFilePicker) into an ordinary download. A page that
+# saves through the dialog writes the file itself, so the browser reports no download and the
+# window never sees the file (measured 25-10-2026: an attachment, a blob: link, a fetch saved as
+# a blob, a form post and a service worker's download all arrive; the dialog alone doesn't).
+# With this script the page writes into memory, and closing the file starts a download of what
+# it wrote, under the name the page suggested.
+SAVE_DIALOG = """(() => {
+  if (!("showSaveFilePicker" in window)) return;
+  window.showSaveFilePicker = async (options = {}) => {
+    const name = options.suggestedName || "download";
+    const parts = [];
+    const keep = (data) => { parts.push(data && data.type === "write" ? data.data : data); };
+    const save = () => {
+      const a = document.createElement("a");
+      a.href = window.URL.createObjectURL(new Blob(parts));
+      a.download = name;
+      document.body.append(a);
+      a.click();
+      a.remove();
+    };
+    const writable = () => {
+      const stream = new WritableStream({ write: keep, close: save });
+      stream.write = async (data) => keep(data);
+      stream.close = async () => save();
+      stream.seek = async () => {};
+      stream.truncate = async () => {};
+      return stream;
+    };
+    return { kind: "file", name, createWritable: async () => writable(),
+             getFile: async () => new File(parts, name),
+             queryPermission: async () => "granted", requestPermission: async () => "granted" };
+  };
+})();"""
+
 
 def results_url(query: str) -> str:
     """Scopus's results page for an advanced-search query (sot=a: an advanced search)."""
@@ -49,6 +83,7 @@ def search(ctx: BrowserContext, query: str, out_dir: Path) -> list[Path]:
         page.on("framenavigated", lambda frame: proxy._say_where(frame) if not frame.parent_frame else None)
 
     window.on("page", watch)
+    window.add_init_script(SAVE_DIALOG)
     stamp = f"{dt.date.today():%Y-%m-%d}"
     saved: list[Path] = []
     try:
