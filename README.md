@@ -273,12 +273,51 @@ done. `--queries` takes a file with one query per line (`#` starts a comment) an
 window for each in turn, with one login for all of them, so an agent can write the
 queries and you run them. Scopus's terms forbid scripts that harvest it, so the CLI never
 pages through results or exports anything itself; its API needs a key plus UU's network.
+Behind the library proxy, Scopus's page can't fetch its own export: the file comes from
+Scopus's exports host, which doesn't allow the proxy's address, so the browser blocks it.
+The window fetches that one file for the page and hands it over, and the export saves as
+usual.
 
 UU's licences allow scholarly and personal use, not systematically downloading large
 parts of the material ([conditions of use](https://www.uu.nl/en/university-library/searching-for-literature/conditions-of-use-electronic-journals-e-books-en-databases)),
 and publishers can cut off the whole university when they see it. All three commands
 fetch only the articles you name, `open` and `get` one per run in a window you see, and
 `elsevier` pauses between them.
+
+#### A literature search to keep
+
+`scopus --queries` is an easy way to run a whole literature search and keep it: every hit
+with its title, authors, year, venue, DOI and abstract, in one CSV per query, and
+`scopus.log` says which query each file answers. The papers themselves can wait: the DOIs
+fetch them later, when you need them.
+
+1. Put the queries in a file, one per line, with a `#` comment above each to say what it
+   is for:
+
+   ```text
+   # Q1 · argument mining on policy texts
+   TITLE-ABS-KEY("argument* mining" AND (policy OR legislat*)) AND PUBYEAR > 2004
+   ```
+
+2. Run them: `uu library scopus --queries queries.txt -o lit/scopus/`. A window opens for
+   the first query.
+3. Scopus may ask you to sign in with Elsevier before it lets you export: the library's
+   login gets you in to search, the export needs an Elsevier account. Sign in once; the
+   next windows of the same run keep the session.
+4. Select all the hits, then Export → CSV, with *Citation information*, *Bibliographical
+   information* and *Abstract & keywords* ticked. Leave the full texts for later: a book
+   or a journal issue comes as one big file.
+5. Wait for `Saved: …` in the terminal before you close the window. The file is saved once
+   the download has finished, so a window closed too soon loses it. Then run that one query
+   again: `uu library scopus '<query>' -o lit/scopus/`.
+
+Later, the DOIs in the CSVs get you the papers:
+
+- **an open copy** through [OpenAlex](https://openalex.org), a free index of scholarly
+  works: `https://api.openalex.org/works/doi:<doi>` names in `best_oa_location` where a
+  free version is (the publisher's open access, a repository, arXiv);
+- **the rest** through the library: `uu library get <doi>`, or a list of DOIs in
+  `wanted.txt` for `uu library watch`.
 
 ### GitLab
 
