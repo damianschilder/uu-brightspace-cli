@@ -17,9 +17,10 @@ import re
 import sys
 import time
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
-from playwright.sync_api import BrowserContext, Download, Error as PlaywrightError, Page, Request, Response
+from playwright.sync_api import (APIResponse, BrowserContext, ConsoleMessage, Download, Error as PlaywrightError, Page,
+                                 Request, Response, Route)
 
 from uu_cli import browser
 from uu_cli.services.library import proxy
@@ -29,6 +30,9 @@ RESULTS = "https://www.scopus.com/results/results.uri"
 LOG = "scopus.log"
 # Content types an export or a full text comes as; any other response is a page, a script or data.
 FILE_TYPES = ("csv", "research-info-systems", "bibtex", "octet-stream", "ms-excel", "spreadsheet", "zip", "pdf")
+PAGE_PARTS = ("font", "image", "stylesheet", "script", "media")  # Scopus's fonts come as binary/octet-stream
+EXPORT_FILE = re.compile(r"\.(csv|ris|bib|txt)$", re.IGNORECASE)
+EXPORTS_HOSTS = ("exports-scopus-com.", "exports.scopus.com")  # behind the library proxy, and Scopus's own
 
 # How long the window stays open: a search with a few exports takes longer than one article.
 WINDOW_TIMEOUT_S = 1800
@@ -80,29 +84,39 @@ def search(ctx: BrowserContext, query: str, out_dir: Path) -> list[Path]:
     back into ctx, so the next query skips the logins."""
     window = browser.open_window(ctx)
     downloads: list[Download] = []  # saved from the loop below, not from the handler
+    unfetched: list[str] = []  # exports the page asked for and didn't get; opened from the loop
 
     def watch(page: Page) -> None:
         page.on("download", lambda d: downloads.append(d))
         page.on("framenavigated", lambda frame: proxy._say_where(frame) if not frame.parent_frame else None)
         page.on("response", _note_file)
-        page.on("requestfailed", _note_failure)
-        page.on("console", lambda msg: print(f"[SCOPUS] {msg.text.removeprefix('uu-cli: ')}", file=sys.stderr)
-                if msg.text.startswith("uu-cli: ") else None)
+        page.on("requestfailed", lambda request: _note_failure(request, unfetched))
+        page.on("console", _note_console)
 
     window.on("page", watch)
     window.add_init_script(SAVE_DIALOG)
+    window.route(_on_exports_host, _allow_the_page)
     stamp = f"{dt.date.today():%Y-%m-%d}"
     saved: list[Path] = []
+    opened: set[str] = set()
+
+    def keep(path: Path | None) -> None:
+        if path and path not in saved:
+            saved.append(path)
+            print(f"Saved: {path}")
+            _log(out_dir, stamp, query, path)
+
     try:
         window.new_page().goto(proxy.proxy_url(results_url(query)), wait_until="commit", timeout=60_000)
         deadline = time.monotonic() + WINDOW_TIMEOUT_S
         while time.monotonic() < deadline:
             while downloads:
-                path = _save(downloads.pop(0), out_dir, stamp)
-                if path and path not in saved:
-                    saved.append(path)
-                    print(f"Saved: {path}")
-                    _log(out_dir, stamp, query, path)
+                keep(_save(downloads.pop(0), out_dir, stamp))
+            while unfetched:
+                url = unfetched.pop(0)
+                if url not in opened:
+                    opened.add(url)
+                    keep(_open_in_tab(window, url, out_dir, stamp))
             pages = [p for p in window.pages if not p.is_closed()]
             if not pages:
                 break
@@ -124,11 +138,42 @@ def search(ctx: BrowserContext, query: str, out_dir: Path) -> list[Path]:
     return saved
 
 
+def _on_exports_host(url: str) -> bool:
+    return (urlparse(url).hostname or "").startswith(EXPORTS_HOSTS)
+
+
+def _fetch_export(route: Route) -> APIResponse:
+    return route.fetch()  # the tests stand in for this: their fake isn't on the network
+
+
+def _allow_the_page(route: Route) -> None:
+    """Hand the page its export with its own address allowed.
+
+    Scopus prepares an export, then its page fetches the file from its exports host (exports.scopus.com). Through
+    the library proxy the browser blocked that fetch for CORS (measured 25-10-2026, 9 exports of 9): the host's
+    answer doesn't allow the proxy's address for Scopus's page. Here the window fetches the file itself, with the
+    session's cookies, and passes it on with the page's address allowed: the page then saves it as usual.
+    """
+    try:
+        response = _fetch_export(route)
+    except PlaywrightError as err:
+        print(f"[SCOPUS] Couldn't fetch the export: {str(err).splitlines()[0]}", file=sys.stderr)
+        return route.fallback()  # the page's fetch fails, and _open_in_tab tries once more
+    headers = dict(response.headers)
+    origin = route.request.headers.get("origin")
+    if origin:
+        headers["access-control-allow-origin"] = origin
+        headers["access-control-allow-credentials"] = "true"
+    route.fulfill(status=response.status, headers=headers, body=response.body())
+
+
 def _note_file(response: Response) -> None:
     """Say so when a file comes in (an attachment, or a type an export comes as), by its address without the query,
     which can hold a signed link: if an export arrives but no download follows, this shows where it went."""
     try:
         headers = response.headers
+        if response.request.resource_type in PAGE_PARTS:
+            return
     except PlaywrightError:
         return
     kind = headers.get("content-type", "").split(";")[0].strip().lower()
@@ -138,10 +183,45 @@ def _note_file(response: Response) -> None:
               f"from {proxy._where(response.url)}", file=sys.stderr)
 
 
-def _note_failure(request: Request) -> None:
-    """An export request that failed: blocked, cut off when the window closed, or refused."""
-    if "export" in request.url.lower():
-        print(f"[SCOPUS] Failed: {proxy._where(request.url)}: {request.failure}", file=sys.stderr)
+def _note_failure(request: Request, unfetched: list[str]) -> None:
+    """An export request that failed. The export file itself goes on the list to open in a tab. An aborted one is
+    left alone and unsaid: a link that turned into a download (which arrives anyway), or the window closing."""
+    if "export" not in request.url.lower() or request.failure == "net::ERR_ABORTED":
+        return
+    print(f"[SCOPUS] Failed: {proxy._where(request.url)}: {request.failure}", file=sys.stderr)
+    if EXPORT_FILE.search(urlparse(request.url).path):
+        unfetched.append(request.url)
+
+
+def _note_console(message: ConsoleMessage) -> None:
+    """The save dialog script's notes, and a request the browser blocked for CORS."""
+    text = message.text
+    if text.startswith("uu-cli: "):
+        print(f"[SCOPUS] {text.removeprefix('uu-cli: ')}", file=sys.stderr)
+    elif "CORS policy" in text:
+        url = re.search(r"https?://[^\s'\"]+", text)
+        print(f"[SCOPUS] The browser blocked {proxy._where(url.group(0)) if url else 'a request'} (CORS)",
+              file=sys.stderr)
+
+
+def _open_in_tab(window: BrowserContext, url: str, out_dir: Path, stamp: str) -> Path | None:
+    """Open an export the page couldn't fetch in a tab of its own, and save it: the way back when _allow_the_page
+    couldn't fetch it. Opening the file as a page isn't subject to CORS: it comes as a download, which the loop saves,
+    or as the page itself. It's the one file you asked for (measured 25-10-2026: 9 exports of 9)."""
+    print("[SCOPUS] The page couldn't fetch its export; opening it in a tab of its own", file=sys.stderr)
+    tab = window.new_page()
+    try:
+        response = tab.goto(url, timeout=60_000)
+    except PlaywrightError as err:
+        if "Download is starting" not in str(err):
+            print(f"[SCOPUS] Couldn't open it: {str(err).splitlines()[0]}", file=sys.stderr)
+        return None  # a download: the loop saves it
+    if response is None or not response.ok:
+        print(f"[SCOPUS] Couldn't open it: {response.status if response else 'no answer'}", file=sys.stderr)
+        return None
+    data = response.body()
+    tab.close()
+    return save_file(out_dir, data, f"scopus-{stamp}", Path(urlparse(url).path).suffix or ".csv")
 
 
 def _save(download: Download, out_dir: Path, stamp: str) -> Path | None:

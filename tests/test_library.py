@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
 import pytest
+from playwright.sync_api import Error as PlaywrightError
 
 from fake_uu import ARTICLE_PDF, ISSUE_ZIP, scopus_csv
 from uu_cli.services.brightspace.cli import main as brightspace
@@ -364,6 +365,53 @@ def test_scopus_saves_an_export_that_comes_through_the_save_dialog(window, fake_
     assert (state / f"scopus-{today}.csv").read_bytes() == scopus_csv(QUERY)
     assert "[SCOPUS] save dialog for scopus.csv, saved as a download instead" in err
     assert "[SCOPUS] Download: scopus.csv" in err
+
+
+class ExportsHost:
+    """What Scopus's exports host answers the window: the file, allowed for Scopus's own address only."""
+    status = 200
+    headers = {"content-type": "binary/octet-stream", "access-control-allow-origin": "https://www.scopus.com"}
+
+    def body(self):
+        return scopus_csv(QUERY)
+
+
+@pytest.mark.browser
+def test_scopus_hands_the_page_its_export_with_its_own_address_allowed(window, fake_uu, state, today, monkeypatch,
+                                                                      capsys):
+    fake_uu.export_elsewhere = True
+    monkeypatch.setattr(scopus, "_fetch_export", lambda route: ExportsHost())
+    monkeypatch.setattr(scopus, "WINDOW_TIMEOUT_S", 2)
+
+    code, _, err = run(library, ["scopus", QUERY, "-o", str(state)], capsys)
+
+    assert code == 0, err
+    assert (state / f"scopus-{today}.csv").read_bytes() == scopus_csv(QUERY)
+    assert "[SCOPUS] Download: scopus.csv" in err  # the page's own download, named by the page
+    assert "Failed" not in err and "CORS" not in err and "tab of its own" not in err
+
+
+@pytest.mark.browser
+def test_scopus_opens_an_export_the_page_cannot_fetch_in_a_tab_of_its_own(window, fake_uu, state, today,
+                                                                          monkeypatch, capsys):
+    fake_uu.export_elsewhere = True
+
+    def refused(route):
+        raise PlaywrightError("Route.fetch: connect ECONNREFUSED")
+
+    monkeypatch.setattr(scopus, "_fetch_export", refused)
+    monkeypatch.setattr(scopus, "WINDOW_TIMEOUT_S", 3)
+
+    code, _, err = run(library, ["scopus", QUERY, "-o", str(state)], capsys)
+
+    assert code == 0, err
+    assert (state / f"scopus-{today}.csv").read_bytes() == scopus_csv(QUERY)
+    where = "exports-scopus-com.utrechtuniversity.idm.oclc.org/export_7ff0_2026-10-25T094554.csv"
+    assert "[SCOPUS] Couldn't fetch the export: Route.fetch: connect ECONNREFUSED" in err
+    assert f"[SCOPUS] Failed: {where}: net::ERR_FAILED" in err
+    assert f"[SCOPUS] The browser blocked {where} (CORS)" in err
+    assert "[SCOPUS] The page couldn't fetch its export; opening it in a tab of its own" in err
+    assert (state / "scopus.log").read_text().count("\n") == 1  # opened once, saved once
 
 
 @pytest.mark.browser

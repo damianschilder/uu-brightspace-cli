@@ -25,6 +25,7 @@ BRIGHTSPACE = "https://uu.brightspace.com"
 KONJOIN = "https://uu.konjoin.nl"
 SURFCONEXT = "https://engine.surfconext.nl"
 LIBRARY = "https://utrechtuniversity.idm.oclc.org"
+EXPORTS = "https://exports-scopus-com.utrechtuniversity.idm.oclc.org"  # exports.scopus.com behind the proxy
 GITLAB = "https://git.science.uu.nl"
 EDUNL = "https://edu.nl"
 FILESENDER = "https://filesender.surf.nl"
@@ -255,6 +256,8 @@ class FakeUU:
         self.clicks_issue = False   # you click "Download full issue" instead
         self.clicks_export = True   # you click Export on Scopus's results (when by_hand)
         self.export_dialog = False  # Scopus saves the export through the browser's save dialog
+        self.export_elsewhere = False  # the page fetches the export from the exports host, which blocks it (CORS)
+        self.prepared_export = ""   # the query of the export waiting on the exports host
         self.scopus_queries: list[str] = []  # the queries Scopus's results page was opened with
         self.after_library_login = f"{LIBRARY}/article"  # where the proxy sends you after UU's login
         self.elsewhere: list[str] = []  # requests for hosts this fake doesn't serve (aborted)
@@ -285,6 +288,7 @@ class FakeUU:
             KONJOIN: self._konjoin,
             SURFCONEXT: self._surfconext,
             LIBRARY: lambda *a: self._library(*a, by_hand=by_hand),
+            EXPORTS: self._exports,
             GITLAB: lambda *a: self._gitlab(*a, by_hand=by_hand),
             EDUNL: self._edunl,
             FILESENDER: self._filesender,
@@ -390,6 +394,14 @@ class FakeUU:
             return _json(route, project)
         route.fulfill(status=404, body="not found")
 
+    # ── Scopus's exports host behind the proxy: the file, without a CORS header for the proxy's address ──
+    def _exports(self, route, req, url) -> None:
+        if url.path.startswith("/export_") and self.prepared_export:
+            # The host allows Scopus's own address, not the proxy's (Playwright would allow any by default).
+            return route.fulfill(status=200, body=scopus_csv(self.prepared_export), headers={
+                "Content-Type": "binary/octet-stream", "Access-Control-Allow-Origin": "https://www.scopus.com"})
+        route.fulfill(status=404, body="not found")
+
     # ── the library proxy (EZproxy) ───────────────────────────────────────────
     def _library(self, route, req, url, by_hand: bool = False) -> None:
         path = url.path
@@ -423,6 +435,13 @@ class FakeUU:
                        " const csv = await (await fetch(document.getElementById('export').href)).text();"
                        " const file = await showSaveFilePicker({suggestedName: 'scopus.csv'});"
                        " const w = await file.createWritable(); await w.write(csv); await w.close();"
+                       " }, 300)</script>")
+            if self.export_elsewhere:  # prepared, then fetched from the exports host to save as a blob
+                self.prepared_export = s
+                you = ("<script>setTimeout(async () => {"
+                       f" const b = await (await fetch('{EXPORTS}/export_7ff0_2026-10-25T094554.csv')).blob();"
+                       " const a = document.createElement('a'); a.href = window.URL.createObjectURL(b);"
+                       " a.download = 'scopus.csv'; document.body.append(a); a.click();"
                        " }, 300)</script>")
             page = SCOPUS_RESULTS.format(n=1, s=quote(s, safe=""))
             return _html(route, page + (you if by_hand and self.clicks_export else ""))
