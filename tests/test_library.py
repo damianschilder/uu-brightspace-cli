@@ -332,6 +332,7 @@ def test_scopus_opens_the_query_through_the_library_and_saves_your_export(window
     assert fake_uu.scopus_queries == [QUERY] and fake_uu.library_logins == 1
     assert f"Saved: {export}" in out
     assert f"[SCOPUS] 1/1: {QUERY}" in err and "[SCOPUS] Download: scopus.csv" in err
+    assert "[SCOPUS] File: 200 text/csv, attachment from utrechtuniversity.idm.oclc.org/scopus/export\n" in err
     assert len(window) == 1 and not window[0].browser.is_connected()
 
 
@@ -361,6 +362,7 @@ def test_scopus_saves_an_export_that_comes_through_the_save_dialog(window, fake_
 
     assert code == 0, err
     assert (state / f"scopus-{today}.csv").read_bytes() == scopus_csv(QUERY)
+    assert "[SCOPUS] save dialog for scopus.csv, saved as a download instead" in err
     assert "[SCOPUS] Download: scopus.csv" in err
 
 

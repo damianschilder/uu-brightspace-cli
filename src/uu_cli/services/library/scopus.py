@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 from urllib.parse import quote
 
-from playwright.sync_api import BrowserContext, Download, Error as PlaywrightError, Page
+from playwright.sync_api import BrowserContext, Download, Error as PlaywrightError, Page, Request, Response
 
 from uu_cli import browser
 from uu_cli.services.library import proxy
@@ -27,6 +27,8 @@ from uu_cli.services.library.articles import save_file
 
 RESULTS = "https://www.scopus.com/results/results.uri"
 LOG = "scopus.log"
+# Content types an export or a full text comes as; any other response is a page, a script or data.
+FILE_TYPES = ("csv", "research-info-systems", "bibtex", "octet-stream", "ms-excel", "spreadsheet", "zip", "pdf")
 
 # How long the window stays open: a search with a few exports takes longer than one article.
 WINDOW_TIMEOUT_S = 1800
@@ -41,6 +43,7 @@ SAVE_DIALOG = """(() => {
   if (!("showSaveFilePicker" in window)) return;
   window.showSaveFilePicker = async (options = {}) => {
     const name = options.suggestedName || "download";
+    console.log("uu-cli: save dialog for " + name + ", saved as a download instead");
     const parts = [];
     const keep = (data) => { parts.push(data && data.type === "write" ? data.data : data); };
     const save = () => {
@@ -81,6 +84,10 @@ def search(ctx: BrowserContext, query: str, out_dir: Path) -> list[Path]:
     def watch(page: Page) -> None:
         page.on("download", lambda d: downloads.append(d))
         page.on("framenavigated", lambda frame: proxy._say_where(frame) if not frame.parent_frame else None)
+        page.on("response", _note_file)
+        page.on("requestfailed", _note_failure)
+        page.on("console", lambda msg: print(f"[SCOPUS] {msg.text.removeprefix('uu-cli: ')}", file=sys.stderr)
+                if msg.text.startswith("uu-cli: ") else None)
 
     window.on("page", watch)
     window.add_init_script(SAVE_DIALOG)
@@ -115,6 +122,26 @@ def search(ctx: BrowserContext, query: str, out_dir: Path) -> list[Path]:
         except Exception:  # Ctrl+C stops Playwright's driver too: then there's nothing to close
             pass
     return saved
+
+
+def _note_file(response: Response) -> None:
+    """Say so when a file comes in (an attachment, or a type an export comes as), by its address without the query,
+    which can hold a signed link: if an export arrives but no download follows, this shows where it went."""
+    try:
+        headers = response.headers
+    except PlaywrightError:
+        return
+    kind = headers.get("content-type", "").split(";")[0].strip().lower()
+    attached = headers.get("content-disposition", "").lower().startswith("attachment")
+    if attached or any(t in kind for t in FILE_TYPES):
+        print(f"[SCOPUS] File: {response.status} {kind or 'no type'}{', attachment' if attached else ''} "
+              f"from {proxy._where(response.url)}", file=sys.stderr)
+
+
+def _note_failure(request: Request) -> None:
+    """An export request that failed: blocked, cut off when the window closed, or refused."""
+    if "export" in request.url.lower():
+        print(f"[SCOPUS] Failed: {proxy._where(request.url)}: {request.failure}", file=sys.stderr)
 
 
 def _save(download: Download, out_dir: Path, stamp: str) -> Path | None:
