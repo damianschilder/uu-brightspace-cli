@@ -237,6 +237,13 @@ own. Three things are in the way:
   proxy is usually not on it. Publishers also refuse an agent's own web fetches (403),
   since those don't come from UU's network.
 
+The headless commands (`brightspace`, `konjoin`, …) can run in such a sandbox once its list
+has the hosts they visit (for Brightspace: `uu.brightspace.com`, `s.brightspace.com`,
+`login.uu.nl` and `mfa.uu.nl`). Chromium follows neither `HTTPS_PROXY` nor `SSL_CERT_FILE` by
+itself, so the CLI hands it both: the proxy with its login, and trust in exactly the CAs that
+`SSL_CERT_FILE` adds to the system's, which is how a proxy that re-signs every site (Claude
+Code's does) gets through. Logging in still needs you, for the password and the code.
+
 The way around all three is `watch`, which you start in your own terminal, outside the
 agent's sandbox, and leave running:
 
