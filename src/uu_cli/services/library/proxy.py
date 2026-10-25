@@ -6,16 +6,19 @@ CLI builds that link and opens it in a window with your UU session. With `open`,
 PDF and opening or downloading it is up to you, as on any other day; with `get`, the window
 opens the PDF the article page names in its citation_pdf_url tag (the one Google Scholar
 reads), and you take over when it can't. Every PDF opened or downloaded there is saved, so one
-window works for every publisher without code per publisher. A download that isn't a PDF (a
-whole issue as a ZIP) is kept too, but doesn't count as the article. The window says on stderr
-which pages it opens and what it downloads, so you can see where it got stuck.
+window works for every publisher without code per publisher. A whole issue as a ZIP counts
+when one PDF in it carries the article's DOI: that one is taken out. Any other download that
+isn't a PDF is kept too, but doesn't count as the article. The window says on stderr which
+pages it opens and what it downloads, so you can see where it got stuck.
 """
 
 from __future__ import annotations
 
+import io
 import re
 import sys
 import time
+import zipfile
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -38,6 +41,16 @@ FETCH_WAIT_S = 30
 # The requests the window reports when they fail or are refused: pages, and what their scripts
 # fetch (a "View PDF" button that asks for its link first). Images, fonts and the like are left out.
 REPORTED = ("document", "xhr", "fetch")
+
+# A refusal that means the site's bot check turned the window away, and what to do instead. On
+# 25-10-2026 ScienceDirect's "View PDF" went through Cloudflare's check (…/cdn-cgi/…) and got a
+# 403, and IEEE Xplore answered its article pages with 418.
+TURNED_AWAY = ("{site}'s bot check turned this window away. On ScienceDirect, \"Download full "
+               "issue\" works: the window takes the article out of the ZIP. Elsewhere, open the "
+               "article in your own browser.")
+
+# The largest file in a ZIP the window looks into for the article; an issue's PDFs are a few MB.
+ZIP_MEMBER_MAX = 100_000_000
 
 # The PDF an article page names for search engines, as an absolute address.
 CITATION_PDF = """() => {
@@ -90,7 +103,7 @@ def open_article(ctx: BrowserContext, article: str, out_dir: Path, doi: str | No
             while found:
                 item = found.pop(0)
                 own = doi_of(item.url)
-                path = _save(item, window, out_dir, own or doi or "article", others)
+                path = _save(item, window, out_dir, own or doi or "article", others, doi)
                 if path and path not in saved:
                     saved.append(path)
                     print(f"Saved: {path}")
@@ -181,10 +194,15 @@ def _note_failure(request: Request, said: set[str]) -> None:
 def _note_refusal(response: Response, said: set[str]) -> None:
     """A page, or what a page's script fetched, that came back refused or missing (4xx, 5xx)."""
     try:
-        if response.status >= 400 and response.request.resource_type in REPORTED:
-            _say_once(said, f"{response.status} from {_where(response.url)}")
+        status, kind = response.status, response.request.resource_type
     except PlaywrightError:
         return
+    if status >= 400 and kind in REPORTED:
+        _say_once(said, f"{status} from {_where(response.url)}")
+        path = urlparse(response.url).path
+        if status == 418 or (status == 403 and "/cdn-cgi/" in path):
+            site = "Cloudflare" if "/cdn-cgi/" in path else "The site"
+            _say_once(said, TURNED_AWAY.format(site=site))
 
 
 def _note_console(message: ConsoleMessage, said: set[str]) -> None:
@@ -235,10 +253,11 @@ def _is_pdf(response: Response) -> bool:
 
 
 def _save(item: Download | Response, window: BrowserContext, out_dir: Path, name: str,
-          others: list[Path]) -> Path | None:
+          others: list[Path], doi: str | None = None) -> Path | None:
     """Save a download or a PDF that opened in a tab; None when it turns out not to be a PDF.
 
-    A download that isn't a PDF is kept under its own name and added to others.
+    A ZIP with exactly one PDF that carries doi gives that PDF. Any other download that isn't a
+    PDF is kept under its own name and added to others.
     """
     if isinstance(item, Download):
         print(f"[LIBRARY] Download: {item.suggested_filename}", file=sys.stderr)
@@ -256,9 +275,17 @@ def _save(item: Download | Response, window: BrowserContext, out_dir: Path, name
     if data.startswith(b"%PDF"):
         return save_pdf(out_dir, data, name)
     if not isinstance(item, Download):
-        print(f"[LIBRARY] Skipped {_where(item.url)}: sent as a PDF, but it's {_kind(data)}.",
-              file=sys.stderr)
+        print(f"[LIBRARY] Not the PDF yet: {_where(item.url)} sent {_kind(data)} labelled as a "
+              "PDF. Waiting for the PDF itself.", file=sys.stderr)
         return None
+    if doi and data.startswith(b"PK"):
+        hits, files = _article_in_zip(data, doi)
+        if len(hits) == 1:
+            print(f"[LIBRARY] Took {doi} out of the ZIP ({files} files).", file=sys.stderr)
+            return save_pdf(out_dir, hits[0], name)
+        if hits:
+            print(f"[LIBRARY] {len(hits)} PDFs in the ZIP carry {doi}, so none is taken.",
+                  file=sys.stderr)
     own = Path(item.suggested_filename)
     path = save_file(out_dir, data, own.stem, own.suffix)
     if path not in others:
@@ -266,6 +293,27 @@ def _save(item: Download | Response, window: BrowserContext, out_dir: Path, name
         print(f"[LIBRARY] Kept {path}: it's {_kind(data)}, not a PDF, so it isn't the article. "
               "Open the article's own PDF in the window, or close it.", file=sys.stderr)
     return None
+
+
+def _article_in_zip(data: bytes, doi: str) -> tuple[list[bytes], int]:
+    """The PDFs in a ZIP that carry doi, and how many files it has. ScienceDirect's issue PDFs
+    carry their own DOI in their metadata, which isn't compressed: in the issue that EMIL
+    (10.1016/j.ijar.2019.04.010) came in, its PDF had it 11 times and the other 9 had only
+    their own. The archive's names aren't used: they're cut-off titles."""
+    needle = doi.lower().encode()
+    hits: list[bytes] = []
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            files = [info for info in archive.infolist() if not info.is_dir()]
+            for info in files:
+                if info.file_size > ZIP_MEMBER_MAX:
+                    continue
+                member = archive.read(info)
+                if member.startswith(b"%PDF") and needle in member.lower():
+                    hits.append(member)
+    except (zipfile.BadZipFile, NotImplementedError, RuntimeError, ValueError, EOFError, OSError):
+        return [], 0  # not a ZIP after all, or one Python can't open: kept as it is
+    return hits, len(files)
 
 
 def _kind(data: bytes) -> str:

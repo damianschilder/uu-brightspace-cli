@@ -209,7 +209,11 @@ use) and opens that in a browser window with your UU session, so while UU's sess
 lasts there is no login. Find the PDF as you always would: the first PDF you open or
 download is saved, named after its DOI, and the window closes. When the PDF's address
 has a DOI of its own, that one names the file and the CLI says so: a chapter page can
-also offer the whole book. `--keep-open` keeps it
+also offer the whole book. A whole issue as a ZIP counts when one PDF in it carries the
+article's DOI: that PDF is taken out. That is the way in at ScienceDirect, whose "View PDF"
+goes through a Cloudflare bot check that turns the window away (403); "Download full issue"
+doesn't. When a site's check turns the window away, as IEEE Xplore's does (418), the window
+says so. `--keep-open` keeps it
 open for more (supplementary material) until you close it. It works for every publisher
 UU subscribes to, and like `--auth browser` it needs a screen.
 

@@ -14,9 +14,11 @@ machine. (SURFfilesender's REST API isn't browser traffic: tests/test_filesender
 from __future__ import annotations
 
 import base64
+import io
 import json
 import re
 import time
+import zipfile
 from urllib.parse import parse_qs, quote, urlparse
 
 import pyotp
@@ -160,7 +162,24 @@ ARTICLE = ('{meta}<h1>A fake article</h1><a id="pdf" href="{pdf}" target="_blank
            '<a id="issue" href="/issue/download">Download full issue</a>')
 CITATION_PDF = '<meta name="citation_pdf_url" content="{url}">'
 ARTICLE_PDF = b"%PDF-1.7\n% fake article\n"
-ISSUE_ZIP = b"PK\x03\x04% fake issue\n"
+
+
+def zip_of(files: dict[str, bytes]) -> bytes:
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as archive:
+        for name, content in files.items():
+            archive.writestr(name, content)
+    return data.getvalue()
+
+
+# An issue as ScienceDirect's "Download full issue" gives it: each PDF carries its own DOI in its
+# metadata, and the files are named after their cut-off titles.
+ARTICLE_IN_ISSUE = b"%PDF-1.7\n<</doi (10.1016/J.KNOSYS.2025.113564)>>\n% fake article\n"
+ISSUE_ZIP = zip_of({
+    "Editorial-Board_2025_Knowledge-Based-Systems.pdf": b"%PDF-1.7\n% no DOI\n",
+    "A-fake-article_2025_Knowledge-Based-Systems.pdf": ARTICLE_IN_ISSUE,
+    "Another-fake-article_2025_Knowledge-Based-Syst.pdf": b"%PDF-1.7\n<</doi (10.1016/j.knosys.2025.113500)>>\n",
+})
 
 # Scopus's results page behind the proxy, trimmed to its Export button; the export carries the query.
 SCOPUS_RESULTS = '<h1>Scopus: {n} documents found</h1><a id="export" href="/scopus/export?s={s}">Export</a>'
@@ -494,6 +513,10 @@ class FakeUU:
                 "Content-Type": "application/zip",
                 "Content-Disposition": 'attachment; filename="issue 12.zip"',
             })
+        if path.startswith("/craft/cdn-cgi/"):  # ScienceDirect's PDF check, which turns the window away
+            return route.fulfill(status=403, body="")
+        if path.startswith("/document/"):  # IEEE Xplore's article pages, which do too
+            return route.fulfill(status=418, body="Unable to Load Page")
         route.fulfill(status=404, body="not found")
 
     # ── GitLab (git.science.uu.nl) ────────────────────────────────────────────

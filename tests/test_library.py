@@ -13,13 +13,14 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 from playwright.sync_api import Error as PlaywrightError
 
-from fake_uu import ARTICLE_PDF, EXPORTS, ISSUE_ZIP, LIBRARY, scopus_csv
+from fake_uu import ARTICLE_IN_ISSUE, ARTICLE_PDF, EXPORTS, ISSUE_ZIP, LIBRARY, scopus_csv, zip_of
 from uu_cli.services.brightspace.cli import main as brightspace
 from uu_cli.services.library import articles, elsevier, proxy, scopus
 from uu_cli.services.library.cli import main as library
 
 DOI = "10.1016/j.knosys.2025.113564"
 PDF_NAME = "10.1016_j.knosys.2025.113564.pdf"
+NOT_IN_ISSUE = "10.1016/j.knosys.2025.113999"
 
 
 def run(main, argv, capsys):
@@ -115,16 +116,55 @@ def test_open_gives_up_without_a_pdf(window, fake_uu, state, monkeypatch, capsys
 @pytest.mark.browser
 def test_a_download_that_is_not_a_pdf_is_kept_but_is_not_the_article(window, fake_uu, state,
                                                                        monkeypatch, capsys):
-    # ScienceDirect's "Download full issue": a ZIP with every article of the issue.
+    # ScienceDirect's "Download full issue", for an article that isn't in that issue.
     fake_uu.clicks_issue = True
     monkeypatch.setattr(proxy, "WINDOW_TIMEOUT_S", 2)
 
-    code, _, err = run(library, ["open", DOI, "-o", str(state)], capsys)
+    code, _, err = run(library, ["open", NOT_IN_ISSUE, "-o", str(state)], capsys)
 
     assert code == 1 and "No PDF saved" in err
     assert (state / "issue_12.zip").read_bytes() == ISSUE_ZIP
     assert "[LIBRARY] Download: issue 12.zip" in err
     assert f"Kept {state / 'issue_12.zip'}: it's a ZIP archive (" in err
+
+
+@pytest.mark.browser
+def test_the_article_is_taken_out_of_the_issue_zip(window, fake_uu, state, capsys):
+    # ScienceDirect's "View PDF" was turned away by its bot check on 25-10-2026; the issue came.
+    fake_uu.clicks_issue = True
+
+    code, out, err = run(library, ["open", DOI, "-o", str(state)], capsys)
+
+    assert code == 0, err
+    assert (state / PDF_NAME).read_bytes() == ARTICLE_IN_ISSUE
+    assert f"Saved: {state / PDF_NAME}" in out
+    assert f"[LIBRARY] Took {DOI} out of the ZIP (3 files)." in err
+    assert not (state / "issue_12.zip").exists()
+
+
+def test_a_zip_with_the_doi_twice_gives_no_article():
+    twice = zip_of({"a.pdf": b"%PDF 10.1016/j.knosys.2025.113564", "b.pdf": b"%PDF 10.1016/j.knosys.2025.113564",
+                    "notes.txt": b"10.1016/j.knosys.2025.113564"})
+
+    assert proxy._article_in_zip(twice, DOI) == ([b"%PDF 10.1016/j.knosys.2025.113564"] * 2, 3)
+    assert proxy._article_in_zip(b"PK\x03\x04 not a ZIP after all", DOI) == ([], 0)
+
+
+@pytest.mark.browser
+def test_the_window_says_when_a_bot_check_turns_it_away(window, fake_uu, state, monkeypatch, capsys):
+    # ScienceDirect's "View PDF" and IEEE Xplore's article pages, through the proxy on 25-10-2026.
+    fake_uu.clicks_pdf = False
+    fake_uu.page_fetches = [f"{LIBRARY}/craft/cdn-cgi/verify/cr?ray=secret", f"{LIBRARY}/document/9364495"]
+    monkeypatch.setattr(proxy, "WINDOW_TIMEOUT_S", 2)
+
+    code, _, err = run(library, ["open", DOI, "-o", str(state)], capsys)
+
+    assert code == 1, err
+    assert "[LIBRARY] 403 from utrechtuniversity.idm.oclc.org/craft/cdn-cgi/verify/cr\n" in err
+    assert "[LIBRARY] Cloudflare's bot check turned this window away. On ScienceDirect" in err
+    assert "[LIBRARY] 418 from utrechtuniversity.idm.oclc.org/document/9364495\n" in err
+    assert "[LIBRARY] The site's bot check turned this window away." in err
+    assert "secret" not in err
 
 
 @pytest.mark.browser
@@ -334,13 +374,13 @@ def test_watch_logs_what_it_kept_when_no_pdf_came(window, fake_uu, state, wanted
     fake_uu.clicks_issue = True
     fake_uu.citation_pdf_url = None
     monkeypatch.setattr(proxy, "WINDOW_TIMEOUT_S", 2)
-    wanted(DOI)
+    wanted(NOT_IN_ISSUE)
 
     code, _, err = run(library, ["watch", "-o", str(state), "--max", "1"], capsys)
 
     assert code == 0, err
     assert (state / "watch.log").read_text() == (
-        f"{DOI}\tno PDF; kept {(state / 'issue_12.zip').resolve()}\n")
+        f"{NOT_IN_ISSUE}\tno PDF; kept {(state / 'issue_12.zip').resolve()}\n")
 
 
 # ── uu library scopus: a search through the proxy, you export ─────────────────
