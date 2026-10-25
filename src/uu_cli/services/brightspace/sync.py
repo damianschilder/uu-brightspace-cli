@@ -8,7 +8,7 @@ import re
 import sys
 from pathlib import Path
 from typing import Optional
-from urllib.parse import urljoin, urlparse
+from urllib.parse import parse_qs, urljoin, urlparse
 
 from playwright.sync_api import BrowserContext, Page
 
@@ -383,6 +383,34 @@ def _sync_course(ctx: BrowserContext, args, ou: str, output: Optional[str]) -> t
                 walk_modules(mod["Modules"], mp)
 
     walk_modules(modules)
+
+    # ── 4b. Course files linked from module descriptions ───────────────────
+    # A module can carry its whole schedule in its description, with the slides and readings
+    # as quickLinks to course files instead of topics (INFOMRICT 2026 does). The quickLink is
+    # what a click follows: Brightspace redirects it to the file.
+    described: dict[str, Path] = {}
+
+    def scan_descriptions(mod_list: list, path: str = ""):
+        for mod in mod_list:
+            if not isinstance(mod, dict):
+                continue
+            title = safe_filename(mod.get("Title", ""))
+            mp = f"{path}/{title}" if path else title
+            desc = mod.get("Description") or {}
+            html = desc.get("Html", "") if isinstance(desc, dict) else str(desc)
+            for link in re.findall(r'href="(/d2l/common/dialogs/quickLink/quickLink\.d2l\?'
+                                   r'[^"]*type=coursefile[^"]*)"', html):
+                link = link.replace("&amp;", "&")
+                file_id = parse_qs(urlparse(link).query).get("fileId", [""])[0]
+                if file_id and BASE_URL + link not in described:
+                    described[BASE_URL + link] = (out_dir / mp.replace("/", "_")
+                                                  / safe_filename(Path(file_id).name))
+            scan_descriptions(mod.get("Modules", []), mp)
+
+    scan_descriptions(modules)
+    print(f"[SYNC] Course files in module descriptions: {len(described)}", file=sys.stderr)
+    for url, dest in described.items():
+        _download(url, dest, label=f"[{dest.parent.name}] {dest.name}")
 
     # ── 5. Post-process HTML pages ─────────────────────────────────────────
     print("[SYNC] Scanning pages for linked files...", file=sys.stderr)

@@ -117,6 +117,9 @@ def test_sync_downloads_files_pages_and_linked_files(fake_uu, secret_env, state,
     assert json.loads((course / "_assignments" / "Essay 1.json").read_text())["due_date"].startswith("2026-11-01")
     assert (course / "_assignments" / "brief.pdf").read_bytes() == PDF
     assert (course / "_linked_files" / "Reading" / "handout.pdf").read_bytes() == PDF
+    # Slides linked only from a module's description, as course files; linked twice, fetched once.
+    assert (course / "Schedule" / "Week 1 slides.pdf").read_bytes() == PDF
+    assert "Course files in module descriptions: 1" in err
     # A fresh browser has lost the session cookies, so sync logs in by itself.
     assert fake_uu.logins == 1
 

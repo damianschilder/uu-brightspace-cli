@@ -88,6 +88,11 @@ HOME = """<h1>My Home</h1>
 READING = """<h1>Reading</h1>
 <p>See the <a href="handout.pdf">handout</a> and <a href="https://example.org/x.pdf">an outside link</a>.</p>"""
 
+# A module that carries its schedule in its description, with the slides as quickLinks to course
+# files instead of topics (as INFOMRICT 2026 does); the same file is linked twice.
+SCHEDULE_LINK = (f'<a href="/d2l/common/dialogs/quickLink/quickLink.d2l?ou={ORG_UNIT}&amp;type=coursefile'
+                 '&amp;fileId=Course+material%2fWeek+1+slides.pdf">slides</a>')
+
 API = {
     "/d2l/api/lp/1.43/enrollments/myenrollments/": {"Items": [
         {"OrgUnit": {"Id": 4242, "Code": "INFOMAI", "Name": "Fake Course", "Type": {"Id": 3}}},
@@ -102,6 +107,9 @@ API = {
             {"TopicId": 14, "Title": "Welcome", "TypeIdentifier": "Link",
              "Url": f"/d2l/le/content/{ORG_UNIT}/viewContent/14/View"},
         ],
+    }, {
+        "ModuleId": 2, "Title": "Schedule", "Modules": [], "Topics": [],
+        "Description": {"Text": "", "Html": f"<p>Week 1: {SCHEDULE_LINK}, again: {SCHEDULE_LINK}</p>"},
     }]},
     f"/d2l/api/le/1.57/{ORG_UNIT}/content/1/topics/14/": {"Body": "<p>Welcome to the course.</p>"},
     f"/d2l/api/le/1.57/{ORG_UNIT}/dropbox/folders/": [{
@@ -356,6 +364,9 @@ class FakeUU:
             return _redirect(route, f"{IDP}/nidp/app/login?sp=brightspace")
         if path in ("/", "/d2l/home"):
             return _html(route, HOME.replace("TOKEN", self.token))
+        if path == "/d2l/common/dialogs/quickLink/quickLink.d2l":  # a link to a course file
+            file_id = parse_qs(url.query).get("fileId", [""])[0]  # parse_qs decodes + and %2f
+            return _redirect(route, f"{BRIGHTSPACE}{COURSE}/{quote(file_id)}")
         name = path.rsplit("/", 1)[-1]
         if path.startswith(COURSE + "/") and name.endswith(".pdf"):
             return route.fulfill(status=200, body=PDF, headers={
