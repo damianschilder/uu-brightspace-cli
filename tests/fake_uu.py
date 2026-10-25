@@ -268,6 +268,8 @@ class FakeUU:
         self.citation_pdf_url: str | None = "/article/main.pdf"  # the page's tag for search engines
         self.clicks_pdf = True      # you, at the window, click "View PDF" (when by_hand)
         self.clicks_issue = False   # you click "Download full issue" instead
+        self.page_fetches: list[str] = []  # what the article page's script fetches (and doesn't get)
+        self.login_aborts = 0       # proxy login links stopped before their page (net::ERR_ABORTED)
         self.clicks_export = True   # you click Export on Scopus's results (when by_hand)
         self.export_dialog = False  # Scopus saves the export through the browser's save dialog
         self.export_elsewhere = False  # the page fetches the export from the exports host, which blocks it (CORS)
@@ -430,6 +432,9 @@ class FakeUU:
         logged_in = "ezproxy=" in _cookies(req)
         if path == "/login":
             self.library_links.append(url.query)
+            if self.login_aborts:
+                self.login_aborts -= 1
+                return route.abort("aborted")
             # EZproxy takes everything after url= as the address, its own query included.
             raw_target = url.query.split("url=", 1)[1] if "url=" in url.query else ""
             if urlparse(raw_target).netloc == "www.scopus.com":
@@ -478,7 +483,9 @@ class FakeUU:
             link = "issue" if self.clicks_issue else "pdf"
             you = f"<script>setTimeout(() => document.getElementById('{link}').click(), 300)</script>"
             clicks = by_hand and (self.clicks_pdf or self.clicks_issue)
-            return _html(route, ARTICLE.format(meta=meta, pdf=self.article_pdf) + (you if clicks else ""))
+            fetches = (f"<script>for (const u of {json.dumps(self.page_fetches)}) fetch(u).catch(() => null)</script>"
+                       if self.page_fetches else "")
+            return _html(route, ARTICLE.format(meta=meta, pdf=self.article_pdf) + fetches + (you if clicks else ""))
         if path == self.article_pdf or path.startswith("/content/pdf/"):  # SpringerLink's PDFs
             return route.fulfill(status=200, body=ARTICLE_PDF,
                                  headers={"Content-Type": "application/pdf"})

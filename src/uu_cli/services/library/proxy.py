@@ -13,13 +13,15 @@ which pages it opens and what it downloads, so you can see where it got stuck.
 
 from __future__ import annotations
 
+import re
 import sys
 import time
 from pathlib import Path
 from urllib.parse import urlparse
 
 from playwright.sync_api import (
-    BrowserContext, Download, Error as PlaywrightError, Frame, Page, Response,
+    BrowserContext, ConsoleMessage, Download, Error as PlaywrightError, Frame, Page, Request,
+    Response,
 )
 
 from uu_cli import browser
@@ -32,6 +34,10 @@ WINDOW_TIMEOUT_S = 900
 
 # How long `get` waits for the PDF it opened before it asks you to open it.
 FETCH_WAIT_S = 30
+
+# The requests the window reports when they fail or are refused: pages, and what their scripts
+# fetch (a "View PDF" button that asks for its link first). Images, fonts and the like are left out.
+REPORTED = ("document", "xhr", "fetch")
 
 # The PDF an article page names for search engines, as an absolute address.
 CITATION_PDF = """() => {
@@ -61,10 +67,16 @@ def open_article(ctx: BrowserContext, article: str, out_dir: Path, doi: str | No
     """
     window = browser.open_window(ctx)
     found: list[Download | Response] = []  # saved from the loop below, not from the handlers
+    said: set[str] = set()  # what the window reported going wrong, each said once
 
     def watch(page: Page) -> None:
+        if len(window.pages) > 1:
+            print("[LIBRARY] New tab", file=sys.stderr)
         page.on("download", lambda d: found.append(d))
         page.on("framenavigated", lambda frame: _say_where(frame) if not frame.parent_frame else None)
+        page.on("requestfailed", lambda request: _note_failure(request, said))
+        page.on("response", lambda response: _note_refusal(response, said))
+        page.on("console", lambda message: _note_console(message, said))
 
     window.on("page", watch)
     window.on("response", lambda r: found.append(r) if _is_pdf(r) else None)
@@ -72,8 +84,7 @@ def open_article(ctx: BrowserContext, article: str, out_dir: Path, doi: str | No
     others: list[Path] = []  # downloads that aren't a PDF
     fetched_at = 0.0  # when `get` opened the PDF; 0 while it hasn't
     try:
-        page = window.new_page()
-        page.goto(proxy_url(article), wait_until="commit", timeout=60_000)
+        _first_page(window.new_page(), proxy_url(article), found)
         deadline = time.monotonic() + WINDOW_TIMEOUT_S
         while time.monotonic() < deadline:
             while found:
@@ -118,8 +129,71 @@ def open_article(ctx: BrowserContext, article: str, out_dir: Path, doi: str | No
     return saved, others
 
 
+def _first_page(page: Page, url: str, found: list) -> None:
+    """Open the proxy's link for the article, once more if the first try stops before the page.
+
+    A link that turns into a download stops too (net::ERR_ABORTED); the download then arrives in
+    found, and the loop saves it. On 25-10-2026 one such stop ended a `watch` run halfway.
+    """
+    for attempt in (1, 2):
+        try:
+            page.goto(url, wait_until="commit", timeout=60_000)
+            return
+        except PlaywrightError as err:
+            reason = _reason(err)
+        try:
+            page.wait_for_timeout(1000)  # a download that stopped it arrives meanwhile
+        except PlaywrightError:
+            return  # the window is gone; the loop sees it
+        if found:
+            return
+        then = "trying once more" if attempt == 1 else "open the article in the window, or close it"
+        print(f"[LIBRARY] The article's page didn't open ({reason}): {then}.", file=sys.stderr)
+
+
+def _reason(err: PlaywrightError) -> str:
+    """Chromium's reason in a navigation error (net::ERR_…), not its address."""
+    found = re.search(r"net::ERR_\w+", str(err))
+    return found.group(0) if found else str(err).splitlines()[0][:100]
+
+
 def _say_where(frame: Frame) -> None:
     print(f"[LIBRARY] Page: {_where(frame.url)}", file=sys.stderr)
+
+
+def _say_once(said: set[str], line: str) -> None:
+    if line not in said:
+        said.add(line)
+        print(f"[LIBRARY] {line}", file=sys.stderr)
+
+
+def _note_failure(request: Request, said: set[str]) -> None:
+    """A page, or a request a page's script made, that failed: blocked, refused or unreachable.
+    An aborted one is left out: a link that turned into a download, or the window closing."""
+    try:
+        kind, failure = request.resource_type, request.failure
+    except PlaywrightError:
+        return
+    if kind in REPORTED and failure != "net::ERR_ABORTED":
+        _say_once(said, f"Failed: {_where(request.url)}: {failure}")
+
+
+def _note_refusal(response: Response, said: set[str]) -> None:
+    """A page, or what a page's script fetched, that came back refused or missing (4xx, 5xx)."""
+    try:
+        if response.status >= 400 and response.request.resource_type in REPORTED:
+            _say_once(said, f"{response.status} from {_where(response.url)}")
+    except PlaywrightError:
+        return
+
+
+def _note_console(message: ConsoleMessage, said: set[str]) -> None:
+    """A request the browser blocked (CORS, a content security policy, a pop-up), with its
+    address without the query."""
+    text = message.text
+    if message.type == "error" and ("CORS policy" in text or "Refused to" in text or "Blocked" in text):
+        line = re.sub(r"https?://[^\s'\"]+", lambda m: _where(m.group(0)), text.splitlines()[0])
+        _say_once(said, f"The browser blocked a request: {line[:300]}")
 
 
 def _where(url: str) -> str:
@@ -153,8 +227,11 @@ def _open_pdf(window: BrowserContext, pdf: str) -> None:
 
 
 def _is_pdf(response: Response) -> bool:
+    """A PDF from a site; not the copy Chromium's PDF viewer passes on inside itself
+    (chrome-extension://…), which can't be fetched again."""
     content_type = response.headers.get("content-type", "")
-    return response.status == 200 and content_type.split(";")[0].strip() == "application/pdf"
+    return (response.url.startswith(("http://", "https://")) and response.status == 200
+            and content_type.split(";")[0].strip() == "application/pdf")
 
 
 def _save(item: Download | Response, window: BrowserContext, out_dir: Path, name: str,

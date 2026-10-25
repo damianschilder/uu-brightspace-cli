@@ -13,7 +13,7 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 from playwright.sync_api import Error as PlaywrightError
 
-from fake_uu import ARTICLE_PDF, ISSUE_ZIP, scopus_csv
+from fake_uu import ARTICLE_PDF, EXPORTS, ISSUE_ZIP, LIBRARY, scopus_csv
 from uu_cli.services.brightspace.cli import main as brightspace
 from uu_cli.services.library import articles, elsevier, proxy, scopus
 from uu_cli.services.library.cli import main as library
@@ -136,6 +136,40 @@ def test_the_window_says_where_it_goes_but_not_the_query(window, fake_uu, state,
     assert code == 0, err
     assert "[LIBRARY] Page: utrechtuniversity.idm.oclc.org/article\n" in err
     assert "auth=uushibboleth" not in err  # a query can hold a login ticket or a signed link
+
+
+@pytest.mark.browser
+def test_the_window_says_what_the_page_could_not_fetch(window, fake_uu, state, monkeypatch, capsys):
+    # ScienceDirect's "View PDF" spun without opening a tab (25-10-2026), and the window said nothing.
+    fake_uu.clicks_pdf = False
+    fake_uu.prepared_export = "q"  # served without the proxy's address allowed: the browser blocks it (CORS)
+    fake_uu.page_fetches = ["https://pdf.example.org/link?token=secret", f"{LIBRARY}/gone?ticket=secret",
+                            f"{EXPORTS}/export_1.csv"]
+    monkeypatch.setattr(proxy, "WINDOW_TIMEOUT_S", 2)
+
+    code, _, err = run(library, ["open", DOI, "-o", str(state)], capsys)
+
+    assert code == 1, err
+    assert "[LIBRARY] Failed: pdf.example.org/link: net::ERR_FAILED" in err
+    assert "[LIBRARY] 404 from utrechtuniversity.idm.oclc.org/gone" in err
+    assert ("[LIBRARY] The browser blocked a request: Access to fetch at "
+            "'exports-scopus-com.utrechtuniversity.idm.oclc.org/export_1.csv'") in err
+    assert "secret" not in err
+
+
+@pytest.mark.browser
+def test_an_article_link_that_stops_before_its_page_is_tried_once_more(window, fake_uu, state, wanted,
+                                                                      capsys):
+    # On 25-10-2026 such a stop ended a watch run at its 13th DOI.
+    fake_uu.clicks_pdf = False
+    fake_uu.login_aborts = 1
+    wanted(DOI)
+
+    code, _, err = run(library, ["watch", "-o", str(state), "--max", "1"], capsys)
+
+    assert code == 0, err
+    assert "[LIBRARY] The article's page didn't open (net::ERR_ABORTED): trying once more." in err
+    assert (state / "watch.log").read_text() == f"{DOI}\t{(state / PDF_NAME).resolve()}\n"
 
 
 def test_ctrl_c_is_not_hidden_by_the_window_closing(tmp_path, monkeypatch):
