@@ -91,7 +91,9 @@ uu brightspace login
 
 After a login the CLI keeps the session cookies in the session directory
 (`cookies.json`, owner-only), so later commands, including `sync`, reuse the login
-until UU or Brightspace ends the session. Only then does it ask for a code again.
+until UU or Brightspace ends the session. Only then does it ask for a code again. When UU
+has ended it, its login sends the old cookies to a "You're signed out" page instead of the
+form; the CLI then drops them and starts the login over.
 Those cookies work like a login for as long as the session lasts; delete the file to
 log out.
 

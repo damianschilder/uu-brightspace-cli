@@ -2,7 +2,7 @@
 GitLab, edu.nl and SURFfilesender's login, served through Playwright routing.
 
 It models what the CLI relies on, not the real services: a NetIQ-style form with a one-time-code
-step and a single-sign-on session, SAML-style hops back that set a session cookie, a D2L token
+step, a single-sign-on session and the signed-out page for one UU has ended, SAML-style hops back that set a session cookie, a D2L token
 in localStorage, SURFconext's institution picker in front of Konjoin, edu.nl and
 SURFfilesender, the library proxy's login link in front of an article with a PDF, GitLab's own
 Solis-ID sign-in with CSRF-checked API calls, edu.nl's shortening form and overview,
@@ -68,6 +68,12 @@ OTP_FORM = """
   <input id="nffc" name="nffc" type="text" autocomplete="one-time-code" maxlength="6">
   <button id="loginButton2" type="submit">Verify</button>
 </form>"""
+
+# Where UU's login sends a session cookie it no longer knows (seen 25-10-2026): no form, and the
+# stale cookie stays, so coming back with it lands here again.
+SIGNED_OUT = """<h1>You're signed out</h1>
+<p>Your session has been logged out. It is recommended that you close your browser to complete
+the termination of this session.</p>"""
 
 WAYF = f"""<h1>Select an institution to log in</h1>
 <ul>
@@ -301,6 +307,8 @@ class FakeUU:
 
     # ── UU's login (the identity provider) ────────────────────────────────────
     def _idp(self, route, req, url, by_hand: bool = False) -> None:
+        if url.path == "/nidp/app/logout":
+            return _html(route, SIGNED_OUT)
         if url.path != "/nidp/app/login":
             return route.fulfill(status=404, body="not found")
         query = parse_qs(url.query)
@@ -308,8 +316,11 @@ class FakeUU:
         if req.method == "GET":
             if sp in VIA_SURFCONEXT:  # only SURFconext's picker links here
                 self.wayf_choices += 1
-            if "IDP_SESSION=" in _cookies(req):  # single sign-on: still logged in at UU
+            session = re.search(r"IDP_SESSION=([^;]*)", _cookies(req))
+            if session and session[1] == "1":  # single sign-on: still logged in at UU
                 return _redirect(route, ACS[sp])
+            if session:  # a session UU has ended since
+                return _redirect(route, f"{IDP}/nidp/app/logout")
             you = _by_hand({"Ecom_User_ID": SOLISID, "Ecom_Password": PASSWORD}) if by_hand else ""
             return _html(route, LOGIN_FORM.format(sp=sp) + you)
         form = {k: v[0] for k, v in parse_qs(req.post_data or "").items()}
