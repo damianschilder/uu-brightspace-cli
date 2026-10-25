@@ -42,12 +42,13 @@ FETCH_WAIT_S = 30
 # fetch (a "View PDF" button that asks for its link first). Images, fonts and the like are left out.
 REPORTED = ("document", "xhr", "fetch")
 
-# A refusal that means the site's bot check turned the window away, and what to do instead. On
+# Refusals that mean a site turned the window or the proxy away, and what to do instead. On
 # 25-10-2026 ScienceDirect's "View PDF" went through Cloudflare's check (…/cdn-cgi/…) and got a
-# 403, and IEEE Xplore answered its article pages with 418.
-TURNED_AWAY = ("{site}'s bot check turned this window away. On ScienceDirect, \"Download full "
-               "issue\" works: the window takes the article out of the ZIP. Elsewhere, open the "
-               "article in your own browser.")
+# 403, and IEEE Xplore answered its article pages with 418, in your own browser too.
+CLOUDFLARE = ("Cloudflare's bot check turned this window away. On ScienceDirect, \"Download full "
+              "issue\" works: the window takes the article out of the ZIP.")
+TEAPOT = ("The site turned UU's library proxy away (418), as IEEE Xplore does in any browser: "
+          "try the publisher's own site with its institutional sign-in.")
 
 # The largest file in a ZIP the window looks into for the article; an issue's PDFs are a few MB.
 ZIP_MEMBER_MAX = 100_000_000
@@ -199,10 +200,10 @@ def _note_refusal(response: Response, said: set[str]) -> None:
         return
     if status >= 400 and kind in REPORTED:
         _say_once(said, f"{status} from {_where(response.url)}")
-        path = urlparse(response.url).path
-        if status == 418 or (status == 403 and "/cdn-cgi/" in path):
-            site = "Cloudflare" if "/cdn-cgi/" in path else "The site"
-            _say_once(said, TURNED_AWAY.format(site=site))
+        if status == 403 and "/cdn-cgi/" in urlparse(response.url).path:
+            _say_once(said, CLOUDFLARE)
+        elif status == 418:
+            _say_once(said, TEAPOT)
 
 
 def _note_console(message: ConsoleMessage, said: set[str]) -> None:

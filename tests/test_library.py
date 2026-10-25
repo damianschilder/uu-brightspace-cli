@@ -163,7 +163,7 @@ def test_the_window_says_when_a_bot_check_turns_it_away(window, fake_uu, state, 
     assert "[LIBRARY] 403 from utrechtuniversity.idm.oclc.org/craft/cdn-cgi/verify/cr\n" in err
     assert "[LIBRARY] Cloudflare's bot check turned this window away. On ScienceDirect" in err
     assert "[LIBRARY] 418 from utrechtuniversity.idm.oclc.org/document/9364495\n" in err
-    assert "[LIBRARY] The site's bot check turned this window away." in err
+    assert "[LIBRARY] The site turned UU's library proxy away (418)" in err
     assert "secret" not in err
 
 

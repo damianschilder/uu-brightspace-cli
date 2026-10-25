@@ -212,8 +212,8 @@ has a DOI of its own, that one names the file and the CLI says so: a chapter pag
 also offer the whole book. A whole issue as a ZIP counts when one PDF in it carries the
 article's DOI: that PDF is taken out. That is the way in at ScienceDirect, whose "View PDF"
 goes through a Cloudflare bot check that turns the window away (403); "Download full issue"
-doesn't. When a site's check turns the window away, as IEEE Xplore's does (418), the window
-says so. `--keep-open` keeps it
+doesn't. IEEE Xplore turns the proxy itself away (418), in any browser: the window says so,
+and the way in is IEEE's own site with its institutional sign-in. `--keep-open` keeps it
 open for more (supplementary material) until you close it. It works for every publisher
 UU subscribes to, and like `--auth browser` it needs a screen.
 
