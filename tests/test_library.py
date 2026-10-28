@@ -179,6 +179,62 @@ def test_the_window_says_where_it_goes_but_not_the_query(window, fake_uu, state,
 
 
 @pytest.mark.browser
+def test_the_window_logs_your_click_and_what_came_of_it(window, fake_uu, state, capsys):
+    # To learn per publisher which button gives the PDF, so the window can press it itself.
+    fake_uu.article_pdf = "/article/main.pdf?md5=secret&pid=1-s2.0"
+
+    code, _, err = run(library, ["open", DOI, "-o", str(state)], capsys)
+
+    assert code == 0, err
+    text = (state / proxy.CLICK_LOG).read_text(encoding="utf-8")
+    log = [json.loads(line) for line in text.splitlines()]
+    assert log[0]["doi"] == DOI and log[0]["page"] == "utrechtuniversity.idm.oclc.org/article"
+    assert log[0]["click"] == {"tag": "a", "id": "pdf", "classes": "", "text": "View PDF",
+                               "href": "utrechtuniversity.idm.oclc.org/article/main.pdf?md5&pid",
+                               "by_you": False}  # the fake's script clicks; Chromium marks that
+    assert {"method": "GET", "kind": "document", "status": 200, "type": "application/pdf",
+            "url": "utrechtuniversity.idm.oclc.org/article/main.pdf?md5&pid"} in [e.get("response") for e in log]
+    assert log[-1]["saved"] == PDF_NAME and log[-1]["from"] == "utrechtuniversity.idm.oclc.org/article/main.pdf?md5&pid"
+    assert "[LIBRARY] Click: 'View PDF' on utrechtuniversity.idm.oclc.org/article\n" in err
+    assert "secret" not in text and "1-s2.0" not in text
+
+
+@pytest.mark.browser
+def test_the_click_log_never_reads_what_you_typed(fake_uu):  # fake_uu: skipped without Chromium
+    from playwright.sync_api import sync_playwright
+    page_html = ('<input id="pw" type="password"><input id="send" type="submit" value="Send">'
+                 '<button id="go" class="btn"><span>Get PDF</span></button>')
+    seen = []
+    with sync_playwright() as pw:
+        chromium = pw.chromium.launch(headless=True)
+        ctx = chromium.new_context()
+        ctx.expose_binding("__uuClick", lambda source, info: seen.append(info))
+        ctx.add_init_script(proxy.CLICK_SPY)
+        page = ctx.new_page()
+        page.route("https://publisher.test/", lambda route: route.fulfill(body=page_html, content_type="text/html"))
+        page.goto("https://publisher.test/")
+        page.fill("#pw", "hunter2")
+        page.click("#pw")
+        page.click("#send")
+        page.click("#go span")
+        page.wait_for_timeout(300)
+        chromium.close()
+
+    assert [(c["id"], c["text"], c["by_you"]) for c in seen] == [("send", "Send", True), ("go", "Get PDF", True)]
+    assert "hunter2" not in json.dumps(seen)
+
+
+@pytest.mark.browser
+def test_no_click_log_without_a_click(window, fake_uu, state, capsys):
+    fake_uu.clicks_pdf = False  # you only log in; `get` opens the PDF the page names
+
+    code, _, err = run(library, ["get", DOI, "-o", str(state)], capsys)
+
+    assert code == 0, err
+    assert not (state / proxy.CLICK_LOG).exists()
+
+
+@pytest.mark.browser
 def test_the_window_says_what_the_page_could_not_fetch(window, fake_uu, state, monkeypatch, capsys):
     # ScienceDirect's "View PDF" spun without opening a tab (25-10-2026), and the window said nothing.
     fake_uu.clicks_pdf = False
@@ -221,7 +277,8 @@ def test_ctrl_c_is_not_hidden_by_the_window_closing(tmp_path, monkeypatch):
     def driver_gone(*_):
         raise Exception("Browser.close: Connection closed while reading from the driver")
 
-    window = SimpleNamespace(on=lambda *_: None, new_page=interrupted,
+    window = SimpleNamespace(on=lambda *_: None, expose_binding=lambda *_: None,
+                             add_init_script=lambda *_: None, new_page=interrupted,
                              browser=SimpleNamespace(close=driver_gone))
     monkeypatch.setattr(proxy.browser, "open_window", lambda ctx: window)
 

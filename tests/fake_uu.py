@@ -505,7 +505,7 @@ class FakeUU:
             fetches = (f"<script>for (const u of {json.dumps(self.page_fetches)}) fetch(u).catch(() => null)</script>"
                        if self.page_fetches else "")
             return _html(route, ARTICLE.format(meta=meta, pdf=self.article_pdf) + fetches + (you if clicks else ""))
-        if path == self.article_pdf or path.startswith("/content/pdf/"):  # SpringerLink's PDFs
+        if path == self.article_pdf.split("?")[0] or path.startswith("/content/pdf/"):  # SpringerLink's PDFs
             return route.fulfill(status=200, body=ARTICLE_PDF,
                                  headers={"Content-Type": "application/pdf"})
         if path == "/issue/download":

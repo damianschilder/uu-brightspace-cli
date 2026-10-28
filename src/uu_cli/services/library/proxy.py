@@ -14,7 +14,9 @@ pages it opens and what it downloads, so you can see where it got stuck.
 
 from __future__ import annotations
 
+import datetime
 import io
+import json
 import re
 import sys
 import time
@@ -53,6 +55,36 @@ TEAPOT = ("The site turned UU's library proxy away (418), as IEEE Xplore does in
 # The largest file in a ZIP the window looks into for the article; an issue's PDFs are a few MB.
 ZIP_MEMBER_MAX = 100_000_000
 
+# Every click in the window, what the site sent back in the seconds after it, and the PDF that
+# came of it, one JSON object per line in the output folder: to see per publisher which button
+# gives the PDF, so the window can learn to press it itself (28-10-2026). Addresses go in
+# without their query values, which can hold a login ticket or a signed download link.
+CLICK_LOG = "clicks.jsonl"
+
+# How long after a click what the site sends back is written down with it.
+AFTER_CLICK_S = 10
+
+# What the site sends back that the log keeps besides pages and script fetches: the files.
+FILE_TYPES = ("application/pdf", "application/zip", "application/octet-stream")
+
+# Reports each click to the log: the link or button around the spot clicked, and whether you made
+# it (a page's own script can click too). Runs in every page and frame of the window. A click in a
+# form field is left out, and a field's value is never read: it can be the password you typed.
+CLICK_SPY = """(() => {
+  const BUTTONS = 'a, button, [role="button"], input[type="submit"], input[type="button"]'
+  document.addEventListener('click', (event) => {
+    if (!window.__uuClick || !(event.target instanceof Element)) return
+    const el = event.target.closest(BUTTONS) || event.target
+    if (!el.matches(BUTTONS) && el.closest('input, textarea, select, [contenteditable]')) return
+    const label = el.matches('input') ? el.value : el.innerText
+    window.__uuClick({
+      tag: el.tagName.toLowerCase(), id: el.id || '', classes: String(el.getAttribute('class') || ''),
+      text: (label || el.getAttribute('aria-label') || el.title || '').trim(),
+      href: typeof el.href === 'string' ? el.href : '', by_you: event.isTrusted,
+    })
+  }, true)
+})()"""
+
 # The PDF an article page names for search engines, as an absolute address.
 CITATION_PDF = """() => {
   const meta = document.querySelector('meta[name="citation_pdf_url"]')
@@ -82,6 +114,8 @@ def open_article(ctx: BrowserContext, article: str, out_dir: Path, doi: str | No
     window = browser.open_window(ctx)
     found: list[Download | Response] = []  # saved from the loop below, not from the handlers
     said: set[str] = set()  # what the window reported going wrong, each said once
+    clicks = ClickLog(out_dir / CLICK_LOG, doi)
+    window.on("response", clicks.response)
 
     def watch(page: Page) -> None:
         if len(window.pages) > 1:
@@ -98,6 +132,8 @@ def open_article(ctx: BrowserContext, article: str, out_dir: Path, doi: str | No
     others: list[Path] = []  # downloads that aren't a PDF
     fetched_at = 0.0  # when `get` opened the PDF; 0 while it hasn't
     try:
+        window.expose_binding("__uuClick", clicks.click)
+        window.add_init_script(CLICK_SPY)
         _first_page(window.new_page(), proxy_url(article), found)
         deadline = time.monotonic() + WINDOW_TIMEOUT_S
         while time.monotonic() < deadline:
@@ -107,6 +143,7 @@ def open_article(ctx: BrowserContext, article: str, out_dir: Path, doi: str | No
                 path = _save(item, window, out_dir, own or doi or "article", others, doi)
                 if path and path not in saved:
                     saved.append(path)
+                    clicks.saved(path, item)
                     print(f"Saved: {path}")
                     if own and doi and own != doi:
                         print(f"[LIBRARY] That PDF has its own DOI, {own}, not the article's: "
@@ -219,6 +256,69 @@ def _where(url: str) -> str:
     """url without its query, which can hold a login ticket or a signed download link."""
     parts = urlparse(url)
     return f"{parts.netloc}{parts.path}" if parts.netloc else url
+
+
+class ClickLog:
+    """The clicks in the window, what the site sent back in the AFTER_CLICK_S after each, and the
+    PDF saved, appended to path. The file is only made once there is a click to write down."""
+
+    def __init__(self, path: Path, doi: str | None):
+        self.path, self.doi = path, doi
+        self.clicked_at = 0.0  # 0 while there was no click
+
+    def click(self, source: dict, info: dict) -> None:
+        """Called by CLICK_SPY in the page. What it sends is the page's own text: only the
+        expected fields are kept, as short printable strings."""
+        page = source.get("page")
+        fields = {k: _printable(info.get(k), 120) for k in ("tag", "id", "classes", "text")}
+        fields["href"] = _without_query_values(str(info.get("href") or ""))
+        fields["by_you"] = info.get("by_you") is True
+        self.clicked_at = time.monotonic()
+        where = _where(page.url) if page else ""
+        self._write({"page": where, "click": fields})
+        label = fields["text"][:60] or fields["tag"]
+        print(f"[LIBRARY] Click: {label!r} on {where}", file=sys.stderr)
+
+    def response(self, response: Response) -> None:
+        if not self.clicked_at or time.monotonic() > self.clicked_at + AFTER_CLICK_S:
+            return
+        try:
+            kind, status = response.request.resource_type, response.status
+            method = response.request.method
+            content_type = response.headers.get("content-type", "").split(";")[0].strip()
+        except PlaywrightError:
+            return
+        if kind in REPORTED or content_type in FILE_TYPES:
+            self._write({"response": {"method": method, "kind": kind, "status": status,
+                                      "type": content_type, "url": _without_query_values(response.url)}})
+
+    def saved(self, path: Path, item: Download | Response) -> None:
+        """The PDF a click led to; one that came without a click (`get`) is in watch.log already."""
+        if not self.clicked_at:
+            return
+        self._write({"saved": path.name, "from": _without_query_values(item.url),
+                     "as": "download" if isinstance(item, Download) else "page"})
+
+    def _write(self, entry: dict) -> None:
+        entry = {"at": datetime.datetime.now().isoformat(timespec="seconds"), "doi": self.doi, **entry}
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with self.path.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        except OSError as err:
+            print(f"[LIBRARY] Couldn't write to {self.path}: {err}", file=sys.stderr)
+
+
+def _printable(value, limit: int) -> str:
+    """value as a string a terminal can show: printable characters only, at most limit."""
+    return "".join(c if c.isprintable() else " " for c in str(value or ""))[:limit]
+
+
+def _without_query_values(url: str) -> str:
+    """url as _where gives it, with the names of its query parameters but not their values:
+    a signed download link's values are secrets, its names say how the site builds the link."""
+    names = sorted({part.split("=", 1)[0] for part in urlparse(url).query.split("&") if part})
+    return _where(url) + (f"?{'&'.join(names)}" if names else "")
 
 
 def _citation_pdf(pages: list[Page]) -> str | None:

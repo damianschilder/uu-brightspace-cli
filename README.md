@@ -264,6 +264,15 @@ site. It fetches one article at a time, ten seconds apart, and stops after 25 (`
 so a list that keeps growing can't turn into systematic downloading. A DOI already in
 `watch.log` is skipped, also after a restart; to try one again, use `uu library get`.
 
+Where you had to click to get the PDF, the window writes that down in `clicks.jsonl` in the
+same folder, one JSON object per line: the page and the link or button you clicked (its
+text, id, classes and address), what the site sent back in the ten seconds after it (pages,
+script fetches and files, with their status and type), and the PDF that came of it. It is
+there so the agent can see per publisher which button gives the PDF, and teach the window to
+press it itself. Addresses go in with the names of their query parameters but not their
+values, which can hold a login ticket or a signed download link. A click in a form field is
+left out, and no field's value is ever read: it could be your password.
+
 Without `watch`, the agent gives you the command and the folder to save to, and reads
 the PDF from that folder once you've run it.
 
