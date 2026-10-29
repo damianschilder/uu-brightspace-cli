@@ -15,7 +15,7 @@ from playwright.sync_api import Error as PlaywrightError
 
 from fake_uu import ARTICLE_IN_ISSUE, ARTICLE_PDF, EXPORTS, ISSUE_ZIP, LIBRARY, scopus_csv, zip_of
 from uu_cli.services.brightspace.cli import main as brightspace
-from uu_cli.services.library import articles, elsevier, proxy, scopus
+from uu_cli.services.library import articles, elsevier, handoff, proxy, scopus
 from uu_cli.services.library.cli import main as library
 
 DOI = "10.1016/j.knosys.2025.113564"
@@ -165,6 +165,61 @@ def test_the_window_says_when_a_bot_check_turns_it_away(window, fake_uu, state, 
     assert "[LIBRARY] 418 from utrechtuniversity.idm.oclc.org/document/9364495\n" in err
     assert "[LIBRARY] The site turned UU's library proxy away (418)" in err
     assert "secret" not in err
+
+
+@pytest.mark.browser
+def test_a_site_that_turns_the_window_away_goes_to_your_own_browser(window, fake_uu, state, monkeypatch,
+                                                                    capsys):
+    # ScienceDirect on 29-10-2026: six "View PDF" clicks in the window got a 403, Firefox got the PDF.
+    fake_uu.clicks_pdf = False
+    fake_uu.page_fetches = [f"{LIBRARY}/craft/cdn-cgi/verify/cr?ray=secret"]
+    pickup = state / "documents"
+    pickup.mkdir()
+    opened = []
+
+    def you_save_it(link):
+        opened.append(link)
+        (pickup / "1-s2.0-main.pdf").write_bytes(b"%PDF-1.7 <prism:doi>" + DOI.encode() + b"</prism:doi>")
+        return True
+
+    monkeypatch.setattr(handoff, "_open", you_save_it)
+    monkeypatch.setattr(handoff, "SETTLED_S", 0)
+    monkeypatch.setattr(handoff, "PICKUP_POLL_S", 0.05)
+    monkeypatch.setattr(handoff, "PICKUP_TIMEOUT_S", 10)
+
+    code, out, err = run(library, ["open", DOI, "-o", str(state), "--pickup", str(pickup)], capsys)
+
+    assert code == 0, err
+    assert opened == [proxy.proxy_url(f"https://doi.org/{DOI}")]
+    assert (state / PDF_NAME).read_bytes().startswith(b"%PDF-1.7 <prism:doi>")
+    assert not (pickup / "1-s2.0-main.pdf").exists()  # moved, not copied
+    assert f"Saved: {state / PDF_NAME}" in out
+    assert "This site turns the window away, so your own browser opens it" in err
+    assert len(window) == 1 and not window[0].browser.is_connected()  # closed before the hand-off
+
+
+def test_the_pickup_takes_only_a_new_pdf_of_the_article(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(handoff, "SETTLED_S", 0)
+    old = tmp_path / "old.pdf"
+    old.write_bytes(b"%PDF " + DOI.encode())
+    os.utime(old, (time.time() - 3600, time.time() - 3600))
+    since = time.time() - 1
+    (tmp_path / "course-notes.pdf").write_bytes(b"%PDF nothing of the kind")
+    (tmp_path / "page.pdf").write_bytes(b"<html>" + DOI.encode())  # a web page saved as .pdf
+    said = set()
+
+    assert handoff.pick_up(tmp_path, DOI, since, said) is None
+    err = capsys.readouterr().err
+    assert "course-notes.pdf came in, but it isn't the PDF of" in err and "page.pdf came in" in err
+    assert "old.pdf" not in err
+
+    article = tmp_path / "1-s2.0-main.pdf"
+    article.write_bytes(b"%PDF " + DOI.upper().encode())
+    monkeypatch.setattr(handoff, "SETTLED_S", 60)
+    assert handoff.pick_up(tmp_path, DOI, since, said) is None  # the browser may still be writing it
+    monkeypatch.setattr(handoff, "SETTLED_S", 0)
+    assert handoff.pick_up(tmp_path, DOI, since, said) == article
+    assert capsys.readouterr().err == ""  # each stranger is named once
 
 
 @pytest.mark.browser

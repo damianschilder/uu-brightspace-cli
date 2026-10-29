@@ -30,6 +30,7 @@ from playwright.sync_api import (
 )
 
 from uu_cli import browser
+from uu_cli.services.library import handoff
 from uu_cli.services.library.articles import doi_of, save_file, save_pdf
 
 PROXY = "https://utrechtuniversity.idm.oclc.org"
@@ -48,9 +49,13 @@ REPORTED = ("document", "xhr", "fetch")
 # 25-10-2026 ScienceDirect's "View PDF" went through Cloudflare's check (…/cdn-cgi/…) and got a
 # 403, and IEEE Xplore answered its article pages with 418, in your own browser too.
 CLOUDFLARE = ("Cloudflare's bot check turned this window away. On ScienceDirect, \"Download full "
-              "issue\" works: the window takes the article out of the ZIP.")
+              "issue\" works: the window takes the article out of the ZIP. Or start with --pickup "
+              "<folder>, and the window hands the article to your own browser.")
 TEAPOT = ("The site turned UU's library proxy away (418), as IEEE Xplore does in any browser: "
           "try the publisher's own site with its institutional sign-in.")
+
+# The refusals after which --pickup hands the article to your own browser (handoff.py).
+TURNED_AWAY = {CLOUDFLARE, TEAPOT}
 
 # The largest file in a ZIP the window looks into for the article; an issue's PDFs are a few MB.
 ZIP_MEMBER_MAX = 100_000_000
@@ -64,7 +69,10 @@ CLICK_LOG = "clicks.jsonl"
 # How long after a click what the site sends back is written down with it.
 AFTER_CLICK_S = 10
 
-# What the site sends back that the log keeps besides pages and script fetches: the files.
+# What the log keeps of what comes back after a click: pages and script fetches through the
+# proxy, and files from anywhere. The rest is analytics: on 29-10-2026, 381 of 408 lines were
+# New Relic, Adobe, Pendo and Facebook.
+PROXY_HOST = urlparse(PROXY).hostname
 FILE_TYPES = ("application/pdf", "application/zip", "application/octet-stream")
 
 # Reports each click to the log: the link or button around the spot clicked, and whether you made
@@ -99,12 +107,14 @@ def proxy_url(article: str) -> str:
 
 
 def open_article(ctx: BrowserContext, article: str, out_dir: Path, doi: str | None,
-                 keep_open: bool = False,
-                 fetch: bool = False) -> tuple[list[Path], list[Path]]:
+                 keep_open: bool = False, fetch: bool = False,
+                 pickup: Path | None = None) -> tuple[list[Path], list[Path]]:
     """Open article through the proxy in a window with ctx's session; returns the PDFs saved,
     and the other files downloaded there.
 
     fetch: once the article page is there, open the PDF it names in a tab of the window (`get`).
+    pickup: when the site turns the window away (TURNED_AWAY), close it and hand the article to
+    your own browser; the PDF you save into pickup is taken from there (handoff.py).
     A PDF is named after its own DOI when its address has one, else after the article's doi:
     a chapter page can also offer the whole book. A download that isn't a PDF keeps its own
     name and leaves the window open. The window closes once a PDF is saved (unless keep_open),
@@ -131,6 +141,7 @@ def open_article(ctx: BrowserContext, article: str, out_dir: Path, doi: str | No
     saved: list[Path] = []
     others: list[Path] = []  # downloads that aren't a PDF
     fetched_at = 0.0  # when `get` opened the PDF; 0 while it hasn't
+    handing_off = False
     try:
         window.expose_binding("__uuClick", clicks.click)
         window.add_init_script(CLICK_SPY)
@@ -149,6 +160,9 @@ def open_article(ctx: BrowserContext, article: str, out_dir: Path, doi: str | No
                         print(f"[LIBRARY] That PDF has its own DOI, {own}, not the article's: "
                               "probably the whole book or issue.", file=sys.stderr)
             if saved and not keep_open:
+                break
+            if pickup and doi and not saved and said & TURNED_AWAY:
+                handing_off = True
                 break
             pages = [p for p in window.pages if not p.is_closed()]
             if not pages:
@@ -177,6 +191,9 @@ def open_article(ctx: BrowserContext, article: str, out_dir: Path, doi: str | No
             window.browser.close()
         except Exception:  # Ctrl+C stops Playwright's driver too: then there's nothing to close
             pass
+    if handing_off and (path := handoff.hand_off(proxy_url(article), doi, out_dir, pickup)):
+        saved.append(path)
+        print(f"Saved: {path}")
     return saved, others
 
 
@@ -288,7 +305,9 @@ class ClickLog:
             content_type = response.headers.get("content-type", "").split(";")[0].strip()
         except PlaywrightError:
             return
-        if kind in REPORTED or content_type in FILE_TYPES:
+        host = urlparse(response.url).hostname or ""
+        through_proxy = host == PROXY_HOST or host.endswith(f".{PROXY_HOST}")
+        if (kind in REPORTED and through_proxy) or content_type in FILE_TYPES:
             self._write({"response": {"method": method, "kind": kind, "status": status,
                                       "type": content_type, "url": _without_query_values(response.url)}})
 

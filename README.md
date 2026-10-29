@@ -264,10 +264,25 @@ site. It fetches one article at a time, ten seconds apart, and stops after 25 (`
 so a list that keeps growing can't turn into systematic downloading. A DOI already in
 `watch.log` is skipped, also after a restart; to try one again, use `uu library get`.
 
+Some sites turn the window away but let your everyday browser through: ScienceDirect's
+Cloudflare check answers the window's "View PDF" with a 403 (six times out of six on
+29-10-2026; the same click in Firefox gave the PDF), and IEEE Xplore answers the proxy with
+418. Give `open`, `get` or `watch` a folder with `--pickup`, and on such a refusal the window
+closes and opens the same proxy link in your own browser (`wslview`, `explorer.exe` from
+WSL, or `xdg-open`). Save the PDF into that folder: the first new PDF there that carries the
+article's DOI (publishers put it in the PDF's metadata) is moved to the output folder under
+the DOI's name, as if the window had saved it, and `watch.log` gets its line. Any other new
+file is named once and left alone. Nothing is disguised: the site sees your own browser.
+
+```sh
+uu library watch -o ~/thesis/literature/inbox --pickup ~/documents
+```
+
 Where you had to click to get the PDF, the window writes that down in `clicks.jsonl` in the
 same folder, one JSON object per line: the page and the link or button you clicked (its
-text, id, classes and address), what the site sent back in the ten seconds after it (pages,
-script fetches and files, with their status and type), and the PDF that came of it. It is
+text, id, classes and address), what came back in the ten seconds after it (pages and script
+fetches through UU's proxy, and files from anywhere, with their status and type; analytics
+are left out), and the PDF that came of it. It is
 there so the agent can see per publisher which button gives the PDF, and teach the window to
 press it itself. Addresses go in with the names of their query parameters but not their
 values, which can hold a login ticket or a signed download link. A click in a form field is

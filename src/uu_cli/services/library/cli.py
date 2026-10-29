@@ -49,7 +49,7 @@ def _one_article(args, fetch: bool) -> int:
     print(f"[LIBRARY] Opening the article through UU's library. Log in there if UU asks, then "
           f"{then}; it's saved to {out}/.", file=sys.stderr)
     saved, _ = _in_window(url, articles.doi_of(args.article), out, args.session_dir, fetch,
-                          keep_open=getattr(args, "keep_open", False))
+                          keep_open=getattr(args, "keep_open", False), pickup=_pickup(args))
     if not saved:
         print("No PDF saved.", file=sys.stderr)
         return 1
@@ -102,7 +102,7 @@ def cmd_watch(args) -> int:
                 time.sleep(max(0.0, last + WATCH_PAUSE_S - time.monotonic()))
                 print(f"[WATCH] {step} {doi}", file=sys.stderr)
                 saved, others = _in_window(articles.article_url(doi), doi, out, args.session_dir,
-                                           fetch=True)
+                                           fetch=True, pickup=_pickup(args))
                 fetched, last = fetched + 1, time.monotonic()
                 with_pdf += bool(saved)
                 result = str(saved[0].resolve()) if saved else "no PDF"
@@ -154,12 +154,26 @@ def _has_screen(cmd: str) -> bool:
     return False
 
 
+def _pickup(args) -> Path | None:
+    """The folder --pickup names, or None; one that isn't there is said once and left out."""
+    if not getattr(args, "pickup", None):
+        return None
+    folder = Path(args.pickup).expanduser()
+    if not folder.is_dir():
+        print(f"[LIBRARY] --pickup {folder}: no such folder, so no hand-off to your own browser.",
+              file=sys.stderr)
+        args.pickup = None
+        return None
+    return folder
+
+
 def _in_window(url: str, doi: str | None, out: Path, session_dir: str, fetch: bool,
-               keep_open: bool = False) -> tuple[list[Path], list[Path]]:
+               keep_open: bool = False, pickup: Path | None = None) -> tuple[list[Path], list[Path]]:
     with sync_playwright() as pw:
         ctx = browser.launch(pw, session_dir)
         try:
-            return proxy.open_article(ctx, url, out, doi, keep_open=keep_open, fetch=fetch)
+            return proxy.open_article(ctx, url, out, doi, keep_open=keep_open, fetch=fetch,
+                                      pickup=pickup)
         finally:
             browser.save_session(ctx, session_dir)
 
@@ -241,9 +255,14 @@ COMMANDS = {"open": cmd_open, "get": cmd_get, "watch": cmd_watch, "elsevier": cm
             "scopus": cmd_scopus}
 
 
+PICKUP_HELP = ("When a site turns the window away (ScienceDirect's bot check, IEEE Xplore), open the "
+               "article in your own browser and take the PDF you save into this folder from there")
+
+
 def _window_args(sp: argparse.ArgumentParser) -> None:
     sp.add_argument("article", help="A DOI (10.1016/…) or the article's web address")
     sp.add_argument("-o", "--output", default=".", help="Folder for the PDF (default: here)")
+    sp.add_argument("--pickup", metavar="FOLDER", help=PICKUP_HELP)
     sp.add_argument("--session-dir", default=str(paths.SESSION_DIR),
                     help="Browser profile, shared with the other services (one UU login)")
 
@@ -271,6 +290,7 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> None:
                     help=f"Folder for the PDFs, {WANTED} and {WATCH_LOG} (default: here)")
     wa.add_argument("--max", type=int, default=WATCH_MAX,
                     help=f"Stop after this many articles (default: {WATCH_MAX})")
+    wa.add_argument("--pickup", metavar="FOLDER", help=PICKUP_HELP)
     wa.add_argument("--session-dir", default=str(paths.SESSION_DIR),
                     help="Browser profile, shared with the other services (one UU login)")
 
