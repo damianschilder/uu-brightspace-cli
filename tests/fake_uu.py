@@ -31,13 +31,17 @@ EXPORTS = "https://exports-scopus-com.utrechtuniversity.idm.oclc.org"  # exports
 GITLAB = "https://git.science.uu.nl"
 EDUNL = "https://edu.nl"
 FILESENDER = "https://filesender.surf.nl"
+BOOKINGS = "https://bookings.uu.nl"
 IDP = "https://login.uu.nl"
+MFA = "https://mfa.uu.nl"  # where UU asks the one-time code
 SOLISID = "1234567"
 PASSWORD = "correct horse"
 TOTP_SECRET = "JBSWY3DPEHPK3PXP"
 ORG_UNIT = "4242"
 COURSE = "/content/enforced/4242-INFOMAI"
+COURSE_NAME = "2026-2027 1-GS Fake Course (INFOMAI)"  # as Brightspace names course offerings
 PDF = b"%PDF-1.4\n% fake course file\n"
+QUICKLINK = "/d2l/common/dialogs/quickLink/quickLink.d2l"
 
 # Where UU's login sends you back to, per service (the "sp" parameter).
 ACS = {
@@ -46,10 +50,11 @@ ACS = {
     "library": f"{LIBRARY}/Shibboleth.sso/SAML2/POST",
     "edunl": f"{EDUNL}/mellon/postResponse",
     "filesender": f"{FILESENDER}/simplesaml/module.php/saml/sp/saml2-acs.php/default-sp",
+    "bookings": f"{BOOKINGS}/spaces/auth/acs",
 }
 
 # The services that reach UU's login through SURFconext's institution picker.
-VIA_SURFCONEXT = ("konjoin", "edunl", "filesender")
+VIA_SURFCONEXT = ("konjoin", "edunl", "filesender", "bookings")
 
 # Lets the CLI's fetch() from about:blank reach the API, as a cached-token command does.
 CORS = {
@@ -65,7 +70,7 @@ LOGIN_FORM = """
 </form>"""
 
 OTP_FORM = """
-<form method="post" action="/nidp/app/login?sid=1&sp={sp}">
+<form method="post" action="https://mfa.uu.nl/osp/a/TOP/auth/app/contractcontinue?sp={sp}">
   <label for="nffc">Code from your authenticator app</label>
   <input id="nffc" name="nffc" type="text" autocomplete="one-time-code" maxlength="6">
   <button id="loginButton2" type="submit">Verify</button>
@@ -83,6 +88,74 @@ WAYF = f"""<h1>Select an institution to log in</h1>
   <li><a href="{IDP}/nidp/app/login?sp={{sp}}">Utrecht University</a></li>
 </ul>"""
 
+# SURFconext's one-time page before it lets a service know who you are, as the real one is laid out.
+CONSENT = f"""<main><h1>Review your information that will be shared.</h1>
+<p>{{sp}} will receive</p><p>Identifier</p>
+<form id="accept" method="post" action="{SURFCONEXT}/authentication/idp/process-consent?sp={{sp}}">
+  <input type="hidden" name="consent" value="yes">
+  <button type="submit" class="cta_consent_ok" name="accept_terms_button">Proceed to {{sp}}</button>
+</form></main>"""
+
+FILESENDER_TERMS = """<div class="fs-base-page serviceaup" data-service-aup-version="6">
+  <h1>SURFfilesender gebruiksvoorwaarden</h1>
+  <a href="https://edu.nl/8t9wf" target="_blank">Ik ga akkoord met de huisregels wanneer ik deze dienst gebruik.</a>
+  <div class="service_aup_accept"><a href="#" class="fs-button">Ik accepteer deze voorwaarden</a></div>
+</div>
+<script>document.querySelector('.service_aup_accept a').onclick = e => {
+  e.preventDefault(); location.href = '/?aup=accept'; };</script>"""
+
+# bookings.uu.nl's pages, as LibCal lays them out (24-10-2026), cut down to what the CLI reads.
+BOOKING_SEARCH = """<ol class="breadcrumb"><li class="s-lc-libauth-logout"><a href="/spaces/logout">
+  Jakob - Logout</a></li></ol>
+<form id="s-lc-search-filters" method="get" action="?">
+  <input type="hidden" name="lid" value="2212">
+  <select id="s-lc-group" name="gid"><option value="0">Show All</option>
+    <option value="4377">group space</option><option value="4378" selected>single study space</option></select>
+  <select id="s-lc-type" name="capacity"><option value="0" selected>select a space</option>
+    <option value="-1">single space</option><option value="1">groupspace (max. 4p)</option></select>
+  <select id="s-lc-zone" name="zone"><option value="0">Show All</option>
+    <option value="1881">3rd floor</option><option value="1884">6th floor</option></select>
+  <input name="date" value="2026-10-24"><input name="start" value="14:00"><input name="end" value="15:00">
+</form><!-- {page} -->"""
+
+BOOKING_RESULT = """<div class="media s-lc-booking-suggestion">
+  <h3 class="media-heading s-lc-suggestion-heading"><a href="/seat/{seat}">{name}</a></h3>
+  <div class="s-lc-booking-group">single study space | {zone}</div>
+  <form method="post" action="/space/booking/form">
+    <input type="hidden" name="eid" value="{eid}"><input type="hidden" name="seat_id" value="{seat}">
+    <input type="hidden" name="start" value="{day} {start}:00"><input type="hidden" name="end" value="{day} {end}:00">
+    <button type="submit">Book Now</button>
+  </form></div>"""
+
+BOOKING_FORM = """<div id="s-lc-public-page-content"><h1>Booking Details</h1>
+<button class="s-lc-eq-remove-single" data-eid="{eid}">Remove</button>
+<form id="s-lc-eq-bform" method="post" action="/ajax/equipment/checkout">
+  <input type="hidden" id="session" name="session" value="50545853">
+  <input type="checkbox" id="terms" name="terms" value="1"> I agree to the Terms &amp; Conditions.
+  <button id="btn-form-submit" type="submit" disabled>Submit my Booking</button>
+</form><div id="submit-errors" class="alert alert-danger" style="display:none"></div></div>
+<script>
+  var springyPage = {{sessionId: 50545853}};
+  document.getElementById('terms').onchange = e => {{
+    document.getElementById('btn-form-submit').disabled = !e.target.checked; }};
+  document.getElementById('s-lc-eq-bform').onsubmit = async e => {{
+    e.preventDefault();
+    const r = await fetch('/ajax/equipment/checkout', {{method: 'POST',
+      body: new URLSearchParams(new FormData(e.target))}});
+    const text = await r.text();
+    if (!r.ok) {{ const err = document.getElementById('submit-errors');
+      err.textContent = text; err.style.display = 'block'; return; }}
+    document.getElementById('s-lc-public-page-content').innerHTML = text;
+  }};
+</script>"""
+
+CANCEL_ROW = """<tr id="booking_{id}"><td><img alt=""></td><td>{name}</td><td>single study space</td>
+  <td>{from}</td><td>{to}</td>
+  <td><button class="btn s-lc-cancel-single" data-id="{id}">Cancel Booking</button></td></tr>"""
+
+BOOKING_DONE = """<div class="s-lc-eq-booking-status-msg">Booking Confirmed</div>
+<p>You will receive an email confirmation at the address you gave.</p>"""
+
 HOME = """<h1>My Home</h1>
 <script>localStorage.setItem('D2L.Fetch.Tokens',
   JSON.stringify({"*:*:*": {"access_token": "TOKEN", "expires_at": 0}}));</script>"""
@@ -90,16 +163,14 @@ HOME = """<h1>My Home</h1>
 READING = """<h1>Reading</h1>
 <p>See the <a href="handout.pdf">handout</a> and <a href="https://example.org/x.pdf">an outside link</a>.</p>"""
 
-# A module that carries its schedule in its description, with the slides as quickLinks to course
-# files instead of topics (as INFOMRICT 2026 does); the same file is linked twice.
-SCHEDULE_LINK = (f'<a href="/d2l/common/dialogs/quickLink/quickLink.d2l?ou={ORG_UNIT}&amp;type=coursefile'
-                 '&amp;fileId=Course+material%2fWeek+1+slides.pdf">slides</a>')
+ENROLLMENT = {"OrgUnit": {"Id": 4242, "Code": "INFOMAI", "Name": COURSE_NAME, "Type": {"Id": 3}}}
 
 API = {
     "/d2l/api/lp/1.43/enrollments/myenrollments/": {"Items": [
-        {"OrgUnit": {"Id": 4242, "Code": "INFOMAI", "Name": "Fake Course", "Type": {"Id": 3}}},
+        ENROLLMENT,
         {"OrgUnit": {"Id": 99, "Code": "GRP-1", "Name": "Project group", "Type": {"Id": 4}}},
     ]},
+    f"/d2l/api/lp/1.43/enrollments/myenrollments/{ORG_UNIT}": ENROLLMENT,
     f"/d2l/api/le/1.57/{ORG_UNIT}/content/toc": {"Modules": [{
         "ModuleId": 1, "Title": "Week 1", "Description": {"Text": "", "Html": ""}, "Modules": [],
         "Topics": [
@@ -110,8 +181,11 @@ API = {
              "Url": f"/d2l/le/content/{ORG_UNIT}/viewContent/14/View"},
         ],
     }, {
-        "ModuleId": 2, "Title": "Schedule", "Modules": [], "Topics": [],
-        "Description": {"Text": "", "Html": f"<p>Week 1: {SCHEDULE_LINK}, again: {SCHEDULE_LINK}</p>"},
+        # Slides as quickLinks in the description and no topics, as some courses keep them.
+        "ModuleId": 2, "Title": "Lectures", "Modules": [], "Topics": [],
+        "Description": {"Text": "Lecture 1 slides", "Html": (
+            f'<p><a href="{BRIGHTSPACE}{QUICKLINK}?ou={ORG_UNIT}&amp;type=coursefile'
+            f'&amp;fileId=Lecture+1.pdf">Lecture 1 slides</a></p>')},
     }]},
     f"/d2l/api/le/1.57/{ORG_UNIT}/content/1/topics/14/": {"Body": "<p>Welcome to the course.</p>"},
     f"/d2l/api/le/1.57/{ORG_UNIT}/dropbox/folders/": [{
@@ -124,6 +198,23 @@ API = {
         "Title": "Room change", "IsPublished": True, "CreatedDate": "2026-10-15T09:00:00.000Z",
         "Body": {"Text": "Lecture moves to Ruppert 040.", "Html": ""}, "Attachments": [],
     }],
+    f"/d2l/api/le/1.57/{ORG_UNIT}/discussions/forums/": [
+        {"ForumId": 5, "Name": "Course questions", "Description": {"Text": "", "Html": "<p>Ask here.</p>"}},
+    ],
+    f"/d2l/api/le/1.57/{ORG_UNIT}/discussions/forums/5/topics/": [
+        {"ForumId": 5, "TopicId": 50, "Name": "Exam", "Description": {"Text": "", "Html": ""}},
+    ],
+    # As the real route returns them: newest first, the text only in Html, a reply copying its parent.
+    f"/d2l/api/le/1.57/{ORG_UNIT}/discussions/forums/5/topics/50/posts/": [
+        {"PostId": 502, "ParentPostId": 501, "PostingUserDisplayName": "Dr. Teacher",
+         "DatePosted": "2026-10-02T09:00:00.000Z", "Subject": "Re: Cheatsheet",
+         "Message": {"Text": "", "Html": "<p>No, sorry.</p><p>&lt;&lt;&lt; Replied to post below &gt;&gt;&gt;"
+                                         "<br>Authored by: A. Student<br>Authored on: 1 October 2026 10:00"
+                                         "<br>Subject: Cheatsheet<br><br></p><p>May we bring a cheatsheet?</p>"}},
+        {"PostId": 501, "ParentPostId": None, "PostingUserDisplayName": "A. Student",
+         "DatePosted": "2026-10-01T08:00:00.000Z", "Subject": "Cheatsheet",
+         "Message": {"Text": "", "Html": "<p>May we bring a cheatsheet?</p>"}},
+    ],
     f"/d2l/api/le/1.57/{ORG_UNIT}/grades/values/myGradeValues/": [
         {"DisplayName": "Essay 1", "WeightedNumerator": 7.5, "WeightedDenominator": 10},
     ],
@@ -253,18 +344,9 @@ EDUNL_ROW = """<tr>
 EDUNL_CSRF = "edunl-csrf"
 EDUNL_PER_PAGE = 2
 
-# SURFfilesender: your id there and the API secret its profile page gives you (made up).
-FILESENDER_USER = "0123456789abcdef0123456789abcdef01234567"
-FILESENDER_SECRET = "fakesecret0fakesecret0fakesecret0fakesecret0fakesecret0fake0000"
-# What "Download Python CLI Client configuration" serves (clidownload.php?config=1).
-FILESENDER_INI = """[system]
-base_url = https://filesender.surf.nl/rest.php
-default_transfer_days_valid = 14
-
-[user]
-username = {user}
-apikey = {secret}
-"""
+# SURFfilesender: what its upload page gives a logged-in session (made up).
+FILESENDER_TOKEN = "sec-token-1"   # <body data-security-token>
+FILESENDER_CSRF = "csrfp-token-1"  # the csrfptoken cookie
 
 
 def make_jwt(exp: float) -> str:
@@ -306,7 +388,26 @@ class FakeUU:
         self.edunl_links: list[dict] = []  # your links, newest first: code, url, label, clicks, date
         self.edunl_posts: list[dict] = []  # every form edu.nl received
         self.filesender_logins = 0  # completed logins at SURFfilesender
-        self.filesender_secret = FILESENDER_SECRET  # "" when your profile has none
+        self.bookings_logins = 0    # completed logins at bookings.uu.nl
+        self.bookings_searches: list[dict] = []  # the query of every search
+        self.bookings_free = [  # what a search finds: name, seat id (rooms have none), eid, zone
+            ("3rd floor 3.20 102", "97448", "14886", "3rd floor"),
+            ("6th floor 6.07 085", "97740", "14888", "6th floor"),
+        ]
+        self.bookings_held: list[dict] = []     # what "Book Now" held
+        self.bookings_made: list[dict] = []     # what the booking form's checkout received
+        self.bookings_released: list[dict] = []  # holds given back
+        self.bookings_checkout_fails = False    # the checkout answers with an error
+        self.bookings_confirmations = {         # the email's code -> bookings its cancel page lists
+            "6b27601a6048": [{"id": "45474228", "name": "4th floor 4.06 098",
+                              "from": "10:00 Sunday, October 25, 2026",
+                              "to": "11:00 Sunday, October 25, 2026"}]}
+        self.bookings_cancelled: list[str] = []  # booking ids cancelled
+        self.filesender_terms = False  # SURFfilesender's one-time terms page was accepted
+        self.step_up: set[str] = {"bookings"}  # services UU asks a code for even while you're logged in
+        self.asks_code = True       # UU asks a code after the password (it doesn't for edu.nl)
+        self.consent_needed: set[str] = set()  # services SURFconext still asks your consent for
+        self.consents: list[str] = []  # services you gave consent for
 
     def install(self, ctx, by_hand: bool = False) -> None:
         """Serve the fake to ctx. by_hand: someone at this browser fills in UU's forms (--auth browser)."""
@@ -319,6 +420,7 @@ class FakeUU:
         origin = f"{url.scheme}://{url.netloc}"
         handler = {
             IDP: lambda *a: self._idp(*a, by_hand=by_hand),
+            MFA: lambda *a: self._mfa(*a, by_hand=by_hand),
             BRIGHTSPACE: self._brightspace,
             KONJOIN: self._konjoin,
             SURFCONEXT: self._surfconext,
@@ -327,6 +429,7 @@ class FakeUU:
             GITLAB: lambda *a: self._gitlab(*a, by_hand=by_hand),
             EDUNL: self._edunl,
             FILESENDER: self._filesender,
+            BOOKINGS: self._bookings,
         }.get(origin)
         if handler:
             handler(route, req, url)
@@ -347,7 +450,9 @@ class FakeUU:
                 self.wayf_choices += 1
             session = re.search(r"IDP_SESSION=([^;]*)", _cookies(req))
             if session and session[1] == "1":  # single sign-on: still logged in at UU
-                return _redirect(route, ACS[sp])
+                if sp in self.step_up:  # but this service wants a code (MFA) every time
+                    return _redirect(route, f"{MFA}/osp/a/TOP/auth/oauth2/auth?sp={sp}")
+                return self._back_to(route, sp)
             if session:  # a session UU has ended since
                 return _redirect(route, f"{IDP}/nidp/app/logout")
             you = _by_hand({"Ecom_User_ID": SOLISID, "Ecom_Password": PASSWORD}) if by_hand else ""
@@ -355,17 +460,44 @@ class FakeUU:
         form = {k: v[0] for k, v in parse_qs(req.post_data or "").items()}
         if query.get("sid") == ["0"]:
             if form.get("Ecom_User_ID") == SOLISID and form.get("Ecom_Password") == PASSWORD:
-                you = _by_hand({"nffc": pyotp.TOTP(TOTP_SECRET).now()}) if by_hand else ""
-                return _html(route, OTP_FORM.format(sp=sp) + you)
+                if not self.asks_code:
+                    return self._back_to(route, sp)
+                return _redirect(route, f"{MFA}/osp/a/TOP/auth/oauth2/auth?sp={sp}")
             return _html(route, "<p>Wrong Solis-id or password.</p>" + LOGIN_FORM.format(sp=sp))
-        code = form.get("nffc", "")
+        if query.get("sid") == ["2"] and req.method == "POST":  # back from the code page
+            return self._back_to(route, sp)
+        return route.fulfill(status=404, body="not found")
+
+    def _mfa(self, route, req, url, by_hand: bool = False) -> None:
+        """UU's code page, on its own host as the real one is."""
+        sp = parse_qs(url.query).get("sp", ["brightspace"])[0]
+        if req.method == "GET":
+            you = _by_hand({"nffc": pyotp.TOTP(TOTP_SECRET).now()}) if by_hand else ""
+            return _html(route, OTP_FORM.format(sp=sp) + you)
+        code = parse_qs(req.post_data or "").get("nffc", [""])[0]
         self.codes.append(code)
         if pyotp.TOTP(TOTP_SECRET).verify(code, valid_window=1):
-            return _redirect(route, ACS[sp], cookie="IDP_SESSION=1; Path=/")
+            # A form post back to UU's login, which then sets its session cookie.
+            return _html(route, f'<form method="post" action="{IDP}/nidp/app/login?sid=2&sp={sp}">'
+                                '</form><script>document.forms[0].submit()</script>')
         return _html(route, "<p>Wrong code.</p>" + OTP_FORM.format(sp=sp))
+
+    def _back_to(self, route, sp: str) -> None:
+        """Logged in at UU: back to the service, past SURFconext's consent page when it asks."""
+        if sp in self.consent_needed:
+            return _redirect(route, f"{SURFCONEXT}/authentication/sp/consume-assertion?sp={sp}",
+                             cookie="IDP_SESSION=1; Path=/")
+        return _redirect(route, ACS[sp], cookie="IDP_SESSION=1; Path=/")
 
     # ── SURFconext, in front of Konjoin and edu.nl ────────────────────────────
     def _surfconext(self, route, req, url) -> None:
+        sp = parse_qs(url.query).get("sp", ["konjoin"])[0]
+        if url.path == "/authentication/sp/consume-assertion":
+            return _html(route, CONSENT.format(sp=sp))
+        if url.path == "/authentication/idp/process-consent" and req.method == "POST":
+            self.consents.append(sp)
+            self.consent_needed.discard(sp)
+            return _redirect(route, ACS[sp])
         if url.path.startswith("/authentication/idp/single-sign-on"):
             sp = parse_qs(url.query).get("sp", ["konjoin"])[0]  # who asked, as the real request says
             return _html(route, WAYF.format(sp=sp))
@@ -394,6 +526,9 @@ class FakeUU:
                 "Content-Type": "application/pdf",
                 "Content-Disposition": f'attachment; filename="{name}"',
             })
+        if path == QUICKLINK:  # a course file by name, as a link in a description gives it
+            file_id = parse_qs(url.query).get("fileId", [""])[0]
+            return _redirect(route, f"{BRIGHTSPACE}{COURSE}/{quote(file_id)}")
         if path == f"{COURSE}/reading.html":
             return _html(route, READING)
         route.fulfill(status=404, body="not found")
@@ -641,18 +776,74 @@ class FakeUU:
             return _redirect(route, f"{SURFCONEXT}/authentication/idp/single-sign-on?SAMLRequest=x&sp=filesender")
         if path == urlparse(ACS["filesender"]).path:
             self.filesender_logins += 1
-            return _redirect(route, f"{FILESENDER}/?s=user", cookie="SimpleSAMLAuthToken=t0k; Path=/")
+            return _redirect(route, f"{FILESENDER}/?s=upload", cookie="SimpleSAMLAuthToken=t0k; Path=/")
+        if path == "/" and query.get("aup") == ["accept"] and logged_in:
+            self.filesender_terms = True
+            return _redirect(route, f"{FILESENDER}/?s=upload")
         if path == "/":
-            if logged_in:
-                return _html(route, "<h1>My profile</h1><h2>Remote authentication</h2>"
-                                    '<a href="clidownload.php?config=1">Download Python CLI Client configuration</a>')
+            if logged_in and not self.filesender_terms:  # as SURF's page is laid out
+                return _html(route, FILESENDER_TERMS)
+            if logged_in:  # the upload page, with the session's tokens as SURF's sets them
+                return _html(route, "<h1>Upload</h1><script>"
+                                    f"document.body.dataset.securityToken = '{FILESENDER_TOKEN}';"
+                                    f"document.cookie = 'csrfptoken={FILESENDER_CSRF}; path=/';</script>")
             return _html(route, '<h1>Welkom bij SURFfilesender!</h1><a id="btn_logon" href="#">Aanmelden</a>')
-        if path == "/clidownload.php" and query.get("config") == ["1"]:
-            if not logged_in:
-                return route.fulfill(status=500, body="Authentication required")
-            ini = FILESENDER_INI.format(user=FILESENDER_USER, secret=self.filesender_secret)
-            return route.fulfill(status=200, body=ini, headers={"Content-Type": "text/plain; charset=utf-8"})
         route.fulfill(status=404, body="not found")
+
+
+    # ── bookings.uu.nl (Springshare LibCal) ───────────────────────────────────
+    def _bookings(self, route, req, url) -> None:
+        path, query = url.path, parse_qs(url.query)
+        logged_in = "lc_session=" in _cookies(req)
+        if path == urlparse(ACS["bookings"]).path:
+            self.bookings_logins += 1
+            return _redirect(route, f"{BOOKINGS}/reserve/UBUSPseats", cookie="lc_session=s1; Path=/")
+        if not logged_in:  # through LibAuth to SURFconext, which picks UU
+            return _redirect(route, f"{SURFCONEXT}/authentication/idp/single-sign-on?sp=bookings")
+        if path == "/reserve/ash":
+            return _html(route, "<title>Whoops! - LibCal</title><h1>Whoops!</h1>")
+        if path.startswith("/reserve/"):
+            return self._bookings_search(route, path, query)
+        if path == "/space/booking/form" and req.method == "POST":
+            form = {k: v[0] for k, v in parse_qs(req.post_data or "").items()}
+            self.bookings_held.append(form)
+            return _html(route, BOOKING_FORM.format(eid=form["eid"]))
+        if path == "/ajax/equipment/checkout" and req.method == "POST":
+            if self.bookings_checkout_fails:
+                return route.fulfill(status=400, body="That space is no longer available.")
+            self.bookings_made.append({"session": "50545853", "body": req.post_data})
+            return route.fulfill(status=200, body=BOOKING_DONE, headers={"Content-Type": "text/html"})
+        if path == "/equipment/cancel":
+            rows = self.bookings_confirmations.get(query.get("id", [""])[0])
+            if rows is None:
+                return _redirect(route, f"{BOOKINGS}/status?id=404")
+            return _html(route, "<h1>Cancel Booking</h1><table>" + "".join(
+                CANCEL_ROW.format(**r) for r in rows if r["id"] not in self.bookings_cancelled)
+                + "</table>")
+        if path.startswith("/ajax/equipment/cancel/") and req.method == "POST":
+            code, booking = path.split("/")[4:6]
+            if booking not in [r["id"] for r in self.bookings_confirmations.get(code, [])]:
+                return _json(route, {"success": False, "error": "Booking not found"})
+            self.bookings_cancelled.append(booking)
+            return _json(route, {"success": True, "moreRemaining": False})
+        if path == "/status":
+            return _html(route, "<title>404 - LibCal</title><h1>Oops!</h1>")
+        if path == "/ajax/equipment/cart/remove" and req.method == "POST":
+            self.bookings_released.append({k: v[0] for k, v in parse_qs(req.post_data or "").items()})
+            return _json(route, {"count": 0})
+        route.fulfill(status=404, body="not found")
+
+    def _bookings_search(self, route, path, query) -> None:
+        q = {k: v[0] for k, v in query.items()}
+        results = ""
+        if q.get("m") == "t":
+            self.bookings_searches.append(q)
+            day, start, end = q["date"], q["start"], q["end"]
+            found = [] if q.get("capacity") in (None, "0") else self.bookings_free  # it needs a type
+            results = '<div id="s-lc-eq-search-results"><h2>Showing best matches</h2>' + "".join(
+                BOOKING_RESULT.format(name=n, seat=sid, eid=eid, zone=z, day=day, start=start, end=end)
+                for n, sid, eid, z in found) + "</div>"
+        return _html(route, BOOKING_SEARCH.format(page=path.rsplit("/", 1)[1]) + results)
 
 
 def _by_hand(values: dict) -> str:

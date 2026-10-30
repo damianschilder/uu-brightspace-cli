@@ -10,12 +10,14 @@ from uu_cli import __version__
 
 # Service name -> module whose main(argv, prog) runs that service's commands.
 SERVICES = {
+    "bookings": "uu_cli.services.bookings.cli",
     "brightspace": "uu_cli.services.brightspace.cli",
     "edunl": "uu_cli.services.edunl.cli",
     "filesender": "uu_cli.services.filesender.cli",
     "gitlab": "uu_cli.services.gitlab.cli",
     "konjoin": "uu_cli.services.konjoin.cli",
     "library": "uu_cli.services.library.cli",
+    "osiris": "uu_cli.services.osiris.cli",
 }
 
 # Old service names that keep working.

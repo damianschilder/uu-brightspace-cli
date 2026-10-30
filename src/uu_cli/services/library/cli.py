@@ -36,6 +36,22 @@ def cmd_get(args) -> int:
     return _one_article(args, fetch=True)
 
 
+def cmd_link(args) -> int:
+    """Print each article's link through UU's library, to open in your own browser.
+
+    No window and no login here: the browser you open it in logs in when UU asks, so this also
+    works where a window can't open, such as over SSH.
+    """
+    failed = 0
+    for ref in args.articles:
+        try:
+            print(proxy.proxy_url(articles.article_url(ref)))
+        except ValueError as err:
+            print(f"ERROR: {err}", file=sys.stderr)
+            failed += 1
+    return 2 if failed else 0
+
+
 def _one_article(args, fetch: bool) -> int:
     if not _has_screen(args.cmd):
         return 1
@@ -59,12 +75,15 @@ def _one_article(args, fetch: bool) -> int:
 def cmd_watch(args) -> int:
     """Fetch, as `get` does, each DOI added to wanted.txt in the output folder, until stopped.
 
-    For an AI agent whose sandbox can't open a window: you start this in your own terminal,
-    the agent adds DOIs to the list and reads the result from watch.log, one line per entry:
+    A reading list: you leave this running in a terminal, add DOIs to the list whenever you
+    come across one, and find the result in watch.log, one line per entry:
     "<doi><TAB><saved file>", or "no PDF" / "not a DOI" in place of the file; "no PDF; kept
     <files>" names what was downloaded in the window that isn't a PDF. Only DOIs are
     taken from the list, and only their doi.org links are opened, so nothing written there
     can run or open another site.
+
+    Each entry it takes says how far along the list it is ("2/5"), and once the list is
+    through it says "Done", with how many came with a PDF, and keeps waiting for more.
     """
     if not _has_screen(args.cmd):
         return 1
@@ -251,8 +270,8 @@ def _printable(text: str) -> str:
     return "".join(c if c.isprintable() else "?" for c in text)
 
 
-COMMANDS = {"open": cmd_open, "get": cmd_get, "watch": cmd_watch, "elsevier": cmd_elsevier,
-            "scopus": cmd_scopus}
+COMMANDS = {"open": cmd_open, "get": cmd_get, "link": cmd_link, "watch": cmd_watch,
+            "elsevier": cmd_elsevier, "scopus": cmd_scopus}
 
 
 PICKUP_HELP = ("When a site turns the window away (ScienceDirect's bot check, IEEE Xplore), open the "
@@ -283,9 +302,12 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> None:
                                     "you only log in when UU asks")
     _window_args(ge)
 
+    li = sub.add_parser("link", help="Print the link through UU's library for each article, to "
+                                     "open in your own browser; no window, no login here")
+    li.add_argument("articles", nargs="+", help="DOIs (10.1016/…) or the articles' web addresses")
+
     wa = sub.add_parser("watch", help=f"Fetch, as get does, every DOI added to {WANTED} in the "
-                                      "output folder, for an AI agent that can't open a window "
-                                      "itself; Ctrl+C stops")
+                                      "output folder, a reading list; Ctrl+C stops")
     wa.add_argument("-o", "--output", default=".",
                     help=f"Folder for the PDFs, {WANTED} and {WATCH_LOG} (default: here)")
     wa.add_argument("--max", type=int, default=WATCH_MAX,

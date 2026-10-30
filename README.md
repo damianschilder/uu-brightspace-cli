@@ -7,8 +7,9 @@
 Headless CLI for Utrecht University platforms, logged in with your Solis-id:
 
 - **[Brightspace](https://uu.brightspace.com)** (`uu brightspace`): mirrors your courses to
-  a local folder (slides, PDFs, assignment instructions, linked files and schedules) and
-  lists courses, assignments, deadlines, grades and announcements.
+  a local folder (slides, PDFs, assignment instructions, linked files, schedules and
+  discussion forums) and lists courses, assignments, deadlines, grades, announcements and
+  forum threads.
 - **[Konjoin](https://uu.konjoin.nl)** (`uu konjoin`): lists and searches research,
   thesis and internship projects, shows a project's details and exports them all to JSON.
 - **Library** (`uu library`): journal articles. Opens an article through UU's library in a browser
@@ -21,10 +22,17 @@ Headless CLI for Utrecht University platforms, logged in with your Solis-id:
   Makes a short link, with an optional label, and lists yours.
 - **[SURFfilesender](https://filesender.surf.nl)** (`uu filesender`): sends large files to named
   people for a short while, optionally encrypted, and lists your transfers.
+- **[Bookings](https://bookings.uu.nl)** (`uu bookings`): the University Library's study spaces
+  and group rooms. Finds free spaces for a date and time, and books one.
+- **[Osiris course catalogue](https://osiris-student.uu.nl/onderwijscatalogus/extern/cursus)**
+  (`uu osiris`): searches UU's courses by code, name, faculty, level, period, timeslot or
+  lecturer, and shows a course's page. No login needed.
 
 ## Features
 
-- **Full material download** of every module and topic, including files linked from inside pages.
+- **Full material download** of every module and topic, including files linked from inside pages
+  and from module descriptions.
+- **Discussion forums** as readable threads, on screen or saved with the course.
 - **All courses at once** with `sync-all` (skips group/team sections).
 - **Deadlines** from Brightspace dropboxes merged with linked Google Sheets schedules.
 - **Incremental**: files already on disk are skipped.
@@ -41,8 +49,8 @@ Headless CLI for Utrecht University platforms, logged in with your Solis-id:
   window (`--auth browser`) shows UU's own login page, so push should work there, but it
   hasn't been tried yet.
 - **UU only.** The login flow is written for UU's Solis-id login page.
-- **Can break** if UU, D2L, SURFconext, Konjoin, UU's library proxy, GitLab, edu.nl or
-  SURFfilesender change their pages.
+- **Can break** if UU, D2L, SURFconext, Konjoin, UU's library proxy, GitLab, edu.nl,
+  SURFfilesender, bookings.uu.nl or Osiris change their pages.
 
 ## Install
 
@@ -161,12 +169,26 @@ uu brightspace sync --org-unit <id> -o out    # Download one course
 uu brightspace sync-all -o out                # Download every course
 uu brightspace sync-all --dry-run             # Preview without downloading
 uu brightspace deadlines                      # Upcoming deadlines
+uu brightspace discussions                    # The forums, thread by thread
 uu brightspace assignments | grades | news | toc | schedule
 ```
 
 All commands except `login`, `courses` and `sync-all` need a course's org-unit id:
 pass `--org-unit <id>` (find ids with `courses`) or set `BRIGHTSPACE_ORG_UNIT`.
-Output goes to `<out>/<org-unit>/`. Run with `--help` for all options.
+Run with `--help` for all options.
+
+`sync` and `sync-all` put each course in `<out>/<course name>/`, named as Brightspace names
+the course, with `/` as `_`: `2026-2027 1-GS Data intensive systems (INFOMDIS)/`. A folder
+from earlier versions, `<out>/<org-unit>/`, is renamed to that, unless the named one is
+already there. When the name can't be looked up, the course goes to `<out>/<org-unit>/`.
+
+`discussions` prints each forum and topic of the course as Markdown: threads oldest first,
+each reply nested as a quote under the post it answers. Brightspace copies the post a reply
+answers into the reply; that copy is left out, unless someone answered inside it. Attachments
+are only counted, not downloaded. `sync` saves the same in the course folder, a file per topic
+in `_discussions/<forum>/<topic>.md`, and everything the API returned in
+`_discussions/discussions.json`. These are rewritten on every sync, since threads grow. If
+the forums can't be fetched, sync says so and goes on.
 
 ### Konjoin
 
@@ -195,7 +217,8 @@ contact details; add `--keep-contact-details` if you need them.
 uu library open 10.1016/j.knosys.2025.113564         # Through UU's library; the PDF you open is saved
 uu library open https://link.springer.com/article/… -o papers/
 uu library get 10.1016/j.knosys.2025.113564          # The same window, which opens the PDF itself
-uu library watch -o papers/                          # get, for each DOI an AI agent adds to papers/wanted.txt
+uu library link 10.1016/j.knosys.2025.113564         # Only the link through UU's library, for your own browser
+uu library watch -o papers/                          # get, for each DOI you add to papers/wanted.txt
 uu library elsevier 10.1016/j.knosys.2025.113564     # Elsevier's API (needs ELSEVIER_API_KEY)
 uu library scopus 'TITLE-ABS-KEY(aspic*)' -o lit/    # Scopus through UU's library; your exports are saved
 uu library scopus --queries queries.txt -o lit/      # One window per query in the file
@@ -217,6 +240,11 @@ and the way in is IEEE's own site with its institutional sign-in. `--keep-open` 
 open for more (supplementary material) until you close it. It works for every publisher
 UU subscribes to, and like `--auth browser` it needs a screen.
 
+A download that isn't a PDF, such as a whole issue as a ZIP, is saved under its own name,
+but it isn't the article, so the window stays open for the article's own PDF. The window
+says on stderr which pages it opens and what it downloads, without their query strings
+(those can hold a login ticket), so you can see where it got stuck.
+
 `get` opens the same window, so you still see it and log in when UU asks, but then opens
 the PDF itself: the one the article page names in its `citation_pdf_url` tag, the tag
 Google Scholar reads, which most publishers set. It opens that in a tab of the same
@@ -225,44 +253,33 @@ window, through the proxy when the address is the publisher's own, and saves it 
 within half a minute, the window stays open and asks you to open it yourself. One
 article per run, always in a window on your screen: never a download in the background.
 
-#### With an AI coding agent
+`link` prints the same proxy link without opening anything, one line per DOI or address.
+Open it in the browser you already use: it logs in when UU asks, the way the library's own
+links do. It needs no screen and no session of its own, so it also works over SSH.
 
-An agent such as Claude Code can't fetch an article through the library for you on its
-own. Three things are in the way:
+#### A reading list: `watch`
 
-- **Your login.** It doesn't need your session cookie: `uu` uses its own saved session,
-  the way `gh` uses its login. But that session is as good as your password for the
-  library until it expires, so an agent should never read it.
-- **The window.** `open` and `get` need a window on your screen. In Claude Code's sandbox
-  on Linux, Chromium can't open one: the sandbox blocks the Unix sockets Chromium needs
-  for its single-instance lock and the display, and it stops at `socket() failed:
-  Operation not permitted`. Headless Chromium, which the other commands use, does run.
-- **The network.** A sandbox lets through only the hosts on its list, and the library
-  proxy is usually not on it. Publishers also refuse an agent's own web fetches (403),
-  since those don't come from UU's network.
-
-The headless commands (`brightspace`, `konjoin`, …) can run in such a sandbox once its list
-has the hosts they visit (for Brightspace: `uu.brightspace.com`, `s.brightspace.com`,
-`login.uu.nl` and `mfa.uu.nl`). Chromium follows neither `HTTPS_PROXY` nor `SSL_CERT_FILE` by
-itself, so the CLI hands it both: the proxy with its login, and trust in exactly the CAs that
-`SSL_CERT_FILE` adds to the system's, which is how a proxy that re-signs every site (Claude
-Code's does) gets through. Logging in still needs you, for the password and the code.
-
-The way around all three is `watch`, which you start in your own terminal, outside the
-agent's sandbox, and leave running:
+`watch` works through a list of articles for you. Start it in a terminal and leave it
+running:
 
 ```sh
 uu library watch -o ~/thesis/literature/papers
 ```
 
-The agent adds DOIs to `wanted.txt` in that folder, one per line (`#` starts a comment),
-and waits for their line in `watch.log`: the DOI, a tab, then the saved file, or `no PDF`
-when the window closed without one. For each new DOI, `watch` does what `get` does: a
-window on your screen, where you log in if UU asks. It takes only DOIs from the list and
-opens only their doi.org links, so nothing an agent writes there can run or open another
-site. It fetches one article at a time, ten seconds apart, and stops after 25 (`--max`),
-so a list that keeps growing can't turn into systematic downloading. A DOI already in
-`watch.log` is skipped, also after a restart; to try one again, use `uu library get`.
+Add DOIs to `wanted.txt` in that folder whenever you come across one, one per line (`#`
+starts a comment): by hand, from a script, or pasted from a reference list. For each new
+DOI, `watch` does what `get` does: a window on your screen, where you log in if UU asks,
+and the PDF saved in the folder. `watch.log` gets a line per DOI: the DOI, a tab, then the
+saved file, or `no PDF` when the window closed without one (`no PDF; kept <file>` when
+what you downloaded there wasn't a PDF). In the terminal, each DOI shows how far along the
+list it is (`[WATCH] 2/5 10.1016/…`), and once the list is through, `[WATCH] Done` says how
+many came with a PDF; then it waits for more.
+
+It takes only DOIs from the list and opens only their doi.org links, so nothing written
+there can run or open another site. It fetches one article at a time, ten seconds apart,
+and stops after 25 (`--max`), so a list that keeps growing can't turn into systematic
+downloading. A DOI already in `watch.log` is skipped, also after a restart; to try one
+again, use `uu library get`. Ctrl+C stops it.
 
 Some sites turn the window away but let your everyday browser through: ScienceDirect's
 Cloudflare check answers the window's "View PDF" with a 403 (six times out of six on
@@ -282,14 +299,11 @@ Where you had to click to get the PDF, the window writes that down in `clicks.js
 same folder, one JSON object per line: the page and the link or button you clicked (its
 text, id, classes and address), what came back in the ten seconds after it (pages and script
 fetches through UU's proxy, and files from anywhere, with their status and type; analytics
-are left out), and the PDF that came of it. It is
-there so the agent can see per publisher which button gives the PDF, and teach the window to
-press it itself. Addresses go in with the names of their query parameters but not their
-values, which can hold a login ticket or a signed download link. A click in a form field is
-left out, and no field's value is ever read: it could be your password.
-
-Without `watch`, the agent gives you the command and the folder to save to, and reads
-the PDF from that folder once you've run it.
+are left out), and the PDF that came of it. It is there to see per publisher which button
+gives the PDF, and teach the window to press it itself. Addresses go in with the names of
+their query parameters but not their values, which can hold a login ticket or a signed
+download link. A click in a form field is left out, and no field's value is ever read: it
+could be your password.
 
 `elsevier` uses Elsevier's Article Retrieval API, the route Elsevier allows for automated
 access; its website terms forbid scripts that download from ScienceDirect. Get a personal
@@ -404,21 +418,18 @@ site; questions go to kort@surf.nl. edu.nl publishes no terms of use beyond thos
 ### SURFfilesender
 
 ```sh
-uu filesender login                                         # Once: keeps your API details
+uu filesender login                                         # Log in ahead of time
 uu filesender send notes.zip --to name@uu.nl --accept-terms
 uu filesender send a.pdf b.pdf --to x@uu.nl,y@uu.nl --days 7 --encrypt --accept-terms
 uu filesender transfers                                     # Yours that haven't expired
 ```
 
 [SURFfilesender](https://filesender.surf.nl) sends large files to people you name by email;
-they get a download link. `login` goes through SURFconext and UU's Solis-id page like the
-other services, opens your profile page (which makes an API secret when you have none) and
-keeps your username and secret in `filesender.json` next to the token, owner-only. You never
-copy the secret yourself; made a new one on the site? Run `login` again. Or set
-`UU_FILESENDER_USER` and `UU_FILESENDER_API_SECRET`. From then on `send` and `transfers` use
-FileSender's REST API, signed with that secret as SURF's own
-[Python client](https://github.com/filesender/filesender/blob/master/scripts/client/filesender.py)
-signs it, without a browser.
+they get a download link. The login goes through SURFconext and UU's Solis-id page like the
+other services, so a UU session carries over, and the first time it accepts SURFfilesender's
+one-time terms page for you, saying so. `send` and `transfers` then call FileSender's REST API
+with that login session, as SURF's own upload page does: SURF hands out no API secrets for
+FileSender's own [Python client](https://github.com/filesender/filesender/blob/master/scripts/client/filesender.py).
 
 What SURF's [code of conduct](https://servicedesk.surf.nl/wiki/spaces/WIKI/pages/198967771/Huisregels+Code+of+Conduct)
 (version 3, 30-03-2026) means here:
@@ -438,6 +449,60 @@ What SURF's [code of conduct](https://servicedesk.surf.nl/wiki/spaces/WIKI/pages
 
 SURF has no separate policy for the API (its `api_secret_aup_enabled` is off). Optional:
 `UU_FILESENDER_URL` for another FileSender.
+
+### Bookings
+
+[bookings.uu.nl](https://bookings.uu.nl) is the University Library's booking site (Springshare
+LibCal): study spaces and group rooms in the City Centre and at Utrecht Science Park, up to
+two days ahead, and meeting rooms for staff.
+
+```sh
+uu bookings places                       # The booking pages, e.g. UBUSPseats, groupubb
+uu bookings options UBUSPseats           # A page's categories, types and floors
+
+# Free spaces (--date defaults to today)
+uu bookings search UBUSPseats --date 2026-10-25 --from 10:00 --until 12:00 --zone 6th --power
+
+# Book one by the id or name that search shows
+uu bookings book UBUSPseats 97740 --date 2026-10-25 --from 10:00 --until 12:00 --accept-terms
+
+uu bookings list                         # Your upcoming bookings made with `book`
+uu bookings show   '<cancel link>'       # What's booked on a confirmation email
+uu bookings cancel '<cancel link>'       # Cancel all of it, or one with --booking <id>
+```
+
+- **Login:** through SURFconext and your Solis-id like the other services, but UU asks for a
+  code every time, even when you're already logged in elsewhere.
+- **Filters:** `--zone`, `--category` and `--type` take a number or part of a name from
+  `options`. `--accessible`, `--power` and `--pc` narrow the results further.
+- **Terms:** booking means agreeing to the library's house rules, so `book` needs
+  `--accept-terms`. If the site refuses the booking, the space is released again.
+- **Your bookings:** the site has no list of them. `book` saves each one in `bookings.json`
+  next to the token, and `list` reads that file. To see or cancel a booking, pass
+  `show`/`cancel` the cancel link from the confirmation email (or just its code).
+
+Optional: `UU_BOOKINGS_URL`.
+
+### Osiris course catalogue
+
+```bash
+uu osiris search statistics                                 # Code or name, start of a word
+uu osiris search --faculty science --level M --period 3 --timeslot A
+uu osiris search --teacher stellato --open                  # Open for enrolment now
+uu osiris search data --level 1 --level 2 --json            # Either level; as JSON
+uu osiris show INFOMEMD                                     # Description, enrolment, tests, lecturers
+uu osiris show INFOB1PICA --lang nl --year 2025             # In Dutch, last year's
+uu osiris filters                                           # What each filter takes
+```
+
+The [course catalogue](https://osiris-student.uu.nl/onderwijscatalogus/extern/cursus) of Osiris
+Student is public, so `uu osiris` needs no login and no browser: it calls the two endpoints the
+catalogue page calls, its search (an Elasticsearch query) and a course's page. `search` finds
+the start of a word in the code or name, as the site does, best match first; `--limit` shows
+more than 25. A filter takes a value from `filters` by its code (`--level M`), its name
+(`--level master`), a whole word (`--faculty science`) or a part of it, in any case; given twice,
+either value will do. `--year` picks another academic year (default: the one the site opens on),
+`--lang nl` the Dutch names and texts.
 
 ## Docker
 
@@ -466,13 +531,17 @@ src/uu_cli/
   auth/                login routes for the code step (totp_secret.py, prompt.py) and
                        the encrypted credentials file
   services/
-    brightspace/       api.py (token, /d2l/api), commands.py, sync.py, sheets.py, cli.py
+    brightspace/       api.py (token, /d2l/api), commands.py, sync.py, sheets.py,
+                       discussions.py, cli.py
     edunl/             api.py (the /manage/ form and overview, no API), commands.py, cli.py
-    filesender/        api.py (the signed REST API, encryption), commands.py (login through
-                       the profile page), cli.py
+    bookings/          api.py (LibCal's search and booking pages), commands.py, cli.py
+    filesender/        api.py (the REST API with the login session, encryption),
+                       commands.py (the upload page's session tokens), cli.py
     gitlab/            api.py (/api/v4 from a GitLab page, with its CSRF token),
                        commands.py (its own Solis-ID sign-in), cli.py
     konjoin/           api.py (/api/project), commands.py, cli.py
+    osiris/            api.py (the course catalogue's search and course pages, no login),
+                       commands.py, cli.py
     library/           proxy.py (the proxy, in a window), elsevier.py (the API),
                        articles.py (DOIs, saved PDFs), cli.py
 brightspace-cli.py     the old entry point, kept for existing scripts and the Docker image
@@ -508,4 +577,4 @@ Provided as is, without warranty. Use at your own risk.
 You are responsible for using it in line with your institution's regulations,
 including its IT rules, rules on credentials and MFA, and the copyright on course
 materials. Only access content you're authorised to see, and keep downloads for
-personal study.
+personal study. The rules we know of are linked in [POLICIES.md](POLICIES.md).
