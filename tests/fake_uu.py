@@ -28,6 +28,7 @@ KONJOIN = "https://uu.konjoin.nl"
 SURFCONEXT = "https://engine.surfconext.nl"
 LIBRARY = "https://utrechtuniversity.idm.oclc.org"
 EXPORTS = "https://exports-scopus-com.utrechtuniversity.idm.oclc.org"  # exports.scopus.com behind the proxy
+OPEN_SITE = "https://www.mdpi.com"  # an open access site: the proxy sends you there and steps aside
 GITLAB = "https://git.science.uu.nl"
 EDUNL = "https://edu.nl"
 FILESENDER = "https://filesender.surf.nl"
@@ -377,6 +378,7 @@ class FakeUU:
         self.prepared_export = ""   # the query of the export waiting on the exports host
         self.scopus_queries: list[str] = []  # the queries Scopus's results page was opened with
         self.after_library_login = f"{LIBRARY}/article"  # where the proxy sends you after UU's login
+        self.proxy_refuses = False  # the proxy answers a PDF's login link with its own "not available"
         self.elsewhere: list[str] = []  # requests for hosts this fake doesn't serve (aborted)
         self.gitlab_logins = 0      # completed sign-ins at GitLab
         self.gitlab_two_factor = False  # you turned on GitLab's own two-factor login
@@ -426,6 +428,7 @@ class FakeUU:
             SURFCONEXT: self._surfconext,
             LIBRARY: lambda *a: self._library(*a, by_hand=by_hand),
             EXPORTS: self._exports,
+            OPEN_SITE: self._open_site,
             GITLAB: lambda *a: self._gitlab(*a, by_hand=by_hand),
             EDUNL: self._edunl,
             FILESENDER: self._filesender,
@@ -580,6 +583,15 @@ class FakeUU:
                 "Content-Type": "binary/octet-stream", "Access-Control-Allow-Origin": "https://www.scopus.com"})
         route.fulfill(status=404, body="not found")
 
+    # ── an open access site, outside the proxy ────────────────────────────────
+    def _open_site(self, route, req, url) -> None:
+        if url.path == "/article":
+            meta = CITATION_PDF.format(url=f"{OPEN_SITE}/article/pdf")
+            return _html(route, ARTICLE.format(meta=meta, pdf="/article/pdf"))
+        if url.path == "/article/pdf":
+            return route.fulfill(status=200, body=ARTICLE_PDF, headers={"Content-Type": "application/pdf"})
+        route.fulfill(status=404, body="not found")
+
     # ── the library proxy (EZproxy) ───────────────────────────────────────────
     def _library(self, route, req, url, by_hand: bool = False) -> None:
         path = url.path
@@ -599,6 +611,8 @@ class FakeUU:
                                  else f"{IDP}/nidp/app/login?sp=library")
             target = urlparse(parse_qs(url.query).get("url", [""])[0])
             if logged_in and target.path.endswith(".pdf"):  # a publisher's PDF, proxied
+                if self.proxy_refuses:
+                    return _html(route, "<h1>This resource is not available</h1>")
                 return _redirect(route, f"{LIBRARY}{target.path}")
             if logged_in:
                 return _redirect(route, f"{LIBRARY}/article")
