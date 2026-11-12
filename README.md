@@ -489,6 +489,42 @@ more than 25. A filter takes a value from `filters` by its code (`--level M`), i
 either value will do. `--year` picks another academic year (default: the one the site opens on),
 `--lang nl` the Dutch names and texts.
 
+### tentlog
+
+```bash
+uu tentlog search adaptive                                  # Courses by code or name, with their ids
+uu tentlog course INFOMAIS                                  # A course and its protocols
+uu tentlog show 2                                           # One protocol as text
+uu tentlog login                                            # Paste your tentlog_session cookie
+uu tentlog login --invite https://tentlog.nl/...            # Or join through an invite link
+uu tentlog status                                           # Does the saved cookie still log in?
+uu tentlog form --course INFOMAIS                           # The new-protocol form's fields
+uu tentlog new --course INFOMAIS --file exam.md --period P1 --dry-run
+uu tentlog logout                                           # Delete the saved cookie
+```
+
+[tentlog.nl](https://tentlog.nl) collects exam memory protocols for UU and HU courses: after an
+exam, students write down what they remember. It is run by students and not affiliated with UU,
+so `uu tentlog` doesn't use the UU login or a browser, only plain HTTP requests. Searching and
+course pages are public; logged out, a protocol shows only its first lines.
+
+tentlog is invite only, and an account has no password. `login` takes one of two routes: paste
+the value of the `tentlog_session` cookie from a browser where you are logged in (developer tools
+→ Application or Storage → Cookies → tentlog.nl), or `--invite <url>`, which opens an invite link
+and keeps the login it gives. The invite route joins through that link and so makes a new
+account; to use an account you already have, take the cookie route. The cookie is saved
+owner-only in `tentlog/session.json` next to the CLI's other state (`TENTLOG_SESSION_FILE` to put
+it elsewhere) and never printed.
+
+`new` reads the form as tentlog serves it, keeps its hidden fields, puts your Markdown file in the
+protocol text and fills course, year (default: this academic year), period and type into the
+fields named after them. A field it can't fill stops it with the form's fields and options; set
+those with `--field name=value`. A protocol must not name lecturers, examiners or students.
+
+tentlog keeps a daily reading limit to prevent mass copying of its archive, and asks search
+engines not to index it. So there is no command to download every protocol: each command reads
+one course or one protocol. Optional: `UU_TENTLOG_URL`.
+
 ## Docker
 
 ```sh
