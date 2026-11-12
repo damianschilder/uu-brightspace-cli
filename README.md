@@ -500,6 +500,7 @@ uu tentlog login --invite https://tentlog.nl/...            # Or join through an
 uu tentlog status                                           # Does the saved cookie still log in?
 uu tentlog form --course INFOMAIS                           # The new-protocol form's fields
 uu tentlog new --course INFOMAIS --file exam.md --period P1 --dry-run
+uu tentlog edit 3 --file exam.md                            # Replace the text of your protocol #3
 uu tentlog logout                                           # Delete the saved cookie
 ```
 
@@ -518,8 +519,11 @@ it elsewhere) and never printed.
 
 `new` reads the form as tentlog serves it, keeps its hidden fields, puts your Markdown file in the
 protocol text and fills course, year (default: this academic year), period and type into the
-fields named after them. A field it can't fill stops it with the form's fields and options; set
-those with `--field name=value`. A protocol must not name lecturers, examiners or students.
+fields named after them (period `1` to `4` or `summer`; `P1` works too; `--resit` for a resit).
+A field it can't fill stops it with the form's fields and options; set those with
+`--field name=value`. `edit` does the same through one of your protocols' edit form, keeping
+year, period and type unless you give them. A protocol must not name lecturers, examiners or
+students.
 
 tentlog keeps a daily reading limit to prevent mass copying of its archive, and asks search
 engines not to index it. So there is no command to download every protocol: each command reads

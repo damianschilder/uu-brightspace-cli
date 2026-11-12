@@ -7,7 +7,7 @@ import sys
 
 from uu_cli.services.tentlog import api
 from uu_cli.services.tentlog.commands import (
-    cmd_course, cmd_form, cmd_login, cmd_logout, cmd_new, cmd_search, cmd_show, cmd_status,
+    cmd_course, cmd_edit, cmd_form, cmd_login, cmd_logout, cmd_new, cmd_search, cmd_show, cmd_status,
 )
 
 COMMANDS = {
@@ -19,6 +19,7 @@ COMMANDS = {
     "status": cmd_status,
     "form": cmd_form,
     "new": cmd_new,
+    "edit": cmd_edit,
 }
 
 NEW_HELP = """\
@@ -77,6 +78,19 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> None:
     ne.add_argument("--field", action="append", metavar="NAME=VALUE",
                     help="Set a form field yourself (repeatable)")
     ne.add_argument("--dry-run", action="store_true",
+                    help="Print what would be sent, and send nothing")
+    ed = sub.add_parser("edit", help="Replace the text of one of your protocols from a Markdown file",
+                        description="Replace the text of one of your own protocols. Year, period, type and "
+                        "attempt stay as they are unless given.")
+    ed.add_argument("id", type=int, help="The protocol's id, as in /p/<id>")
+    ed.add_argument("--file", required=True, help="The new text as Markdown")
+    ed.add_argument("--year", help="Change the exam year, e.g. 2026/27")
+    ed.add_argument("--period", help="Change the exam period: 1 to 4 (or P1 to P4), or summer")
+    ed.add_argument("--type", help="Change the exam type: written, oral or other")
+    ed.add_argument("--resit", action="store_true", help="Mark the exam as a resit")
+    ed.add_argument("--field", action="append", metavar="NAME=VALUE",
+                    help="Set a form field yourself (repeatable)")
+    ed.add_argument("--dry-run", action="store_true",
                     help="Print what would be sent, and send nothing")
 
     args = p.parse_args(argv)

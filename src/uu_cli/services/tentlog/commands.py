@@ -305,9 +305,7 @@ def _short(value: str, name: str) -> str:
 
 def cmd_new(args) -> int:
     """Fill in the new-protocol form from a Markdown file and send it (or, with --dry-run, show it)."""
-    body = Path(args.file).read_text(encoding="utf-8")
-    if not body.strip():
-        raise TentlogError(f"{args.file} is empty.")
+    body = _read_body(args.file)
     extra = _parse_extra(args.field)
     if getattr(args, "resit", False):
         extra.setdefault("attempt", "resit")
@@ -316,6 +314,35 @@ def cmd_new(args) -> int:
     form = _new_form(s, course)
     data, problems = fill_form(form, body, course, args.year or academic_year(), args.period,
                                args.type, extra)
+    return _send_form(s, form, data, problems, args.dry_run)
+
+
+def cmd_edit(args) -> int:
+    """Replace one of your protocols' text from a Markdown file, through its edit form."""
+    body = _read_body(args.file)
+    extra = _parse_extra(args.field)
+    if getattr(args, "resit", False):
+        extra.setdefault("attempt", "resit")
+    s = _logged_in_session()
+    try:
+        r = api.get(s, f"/p/{args.id}/edit", login_needed=True)
+    except api.NotLoggedIn:
+        raise TentlogError("The saved cookie no longer logs in: run `uu tentlog login` again.") from None
+    form = api.protocol_form(r.text, r.url)
+    # Course, year, period and type stay as the form serves them unless given.
+    data, problems = fill_form(form, body, {}, args.year, args.period, args.type, extra)
+    return _send_form(s, form, data, problems, args.dry_run)
+
+
+def _read_body(file: str) -> str:
+    body = Path(file).read_text(encoding="utf-8")
+    if not body.strip():
+        raise TentlogError(f"{file} is empty.")
+    return body
+
+
+def _send_form(s, form: api.Form, data: dict, problems: list[str], dry_run: bool) -> int:
+    """Stop on what couldn't be filled, print a dry run, or send the form and print the protocol's link."""
     if problems:
         print("Could not fill in the form:", file=sys.stderr)
         for p in problems:
@@ -323,7 +350,7 @@ def cmd_new(args) -> int:
         print(f"\nThe form's fields (set any with --field name=value):\n{describe_form(form)}",
               file=sys.stderr)
         return 1
-    if args.dry_run:
+    if dry_run:
         print(f"{form.method} {form.action}")
         for name, value in data.items():
             print(f"  {name:<20} {_short(value, name)}")
@@ -334,10 +361,10 @@ def cmd_new(args) -> int:
     except Exception as err:
         raise TentlogError(f"tentlog.nl did not answer: {err}") from err
     api.check(r, urlparse(form.action).path)
-    # A new protocol lands on /p/<id>/thanks (measured 12-11-2026).
+    # A new protocol lands on /p/<id>/thanks (measured 12-11-2026); a saved edit on the protocol.
     m = re.match(r"/p/(\d+)(?:/thanks)?/?\Z", urlparse(r.url).path)
     if not m:
-        raise TentlogError(f"tentlog did not open a new protocol (ended on {r.url}); the form may "
-                           "have an error. Check with --dry-run and `uu tentlog form`.")
+        raise TentlogError(f"tentlog did not show the protocol afterwards (ended on {r.url}); the form "
+                           "may have an error. Check with --dry-run and `uu tentlog form`.")
     print(f"{BASE_URL}/p/{m.group(1)}")
     return 0

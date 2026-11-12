@@ -137,6 +137,16 @@ NEW_FORM = HEAD_IN + """
   </form>
 </section>""" + FOOT
 
+# /p/<id>/edit: the same form, filled in as saved, plus a delete form (as on tentlog, 12-11-2026).
+EDIT_FORM = (NEW_FORM
+             .replace('<option value="1" selected>1</option><option value="2">2</option>',
+                      '<option value="1">1</option><option value="2" selected>2</option>')
+             .replace('<textarea name="body_md" required></textarea>',
+                      '<textarea name="body_md" required>## Question 1: old text</textarea>')
+             .replace("</section>", '<form method="post" action="/p/3/delete" class="danger">'
+                      '<input type="hidden" name="csrf_token" value="tok-123456">'
+                      '<button type="submit">delete</button></form></section>'))
+
 LOGGED_OUT = {"/": HOME_OUT, "/login": LOGIN_PAGE}
 
 
@@ -167,6 +177,8 @@ class FakeSite:
             logged = s.cookies.get(api.COOKIE) == site.cookie
             if method == "POST":
                 site.posts.append((url, data))
+                if url.endswith("/edit"):  # a saved edit lands on the protocol itself
+                    return Response(url[:-len("/edit")])
                 return Response(api.BASE_URL + "/p/42/thanks")  # where tentlog lands after a new protocol
             if path in site.invites:
                 s.cookies.set(api.COOKIE, site.invites[path], domain=api.HOST, path="/")
@@ -207,6 +219,7 @@ def site(monkeypatch, tmp_path):
         "/new?course=2290": NEW_FORM,
         "/new?course=2308": NEW_FORM,
         "/new": NEW_FORM,
+        "/p/3/edit": EDIT_FORM,
         **LOGGED_OUT,
     })
     monkeypatch.setattr(api, "_client", fake.session)
@@ -472,6 +485,33 @@ def test_academic_year():
 def test_logged_in_reads_the_header_only():
     assert api.logged_in(HOME_IN) and not api.logged_in(HOME_OUT)
     assert not api.logged_in(P2)
+
+
+def test_edit_replaces_the_text_and_keeps_the_rest(site, tmp_path, capsys):
+    logged_in(site)
+    md = tmp_path / "p.md"
+    md.write_text("## Question 1: new text")
+
+    code, out, err = run(["edit", "3", "--file", str(md)], capsys)
+
+    assert code == 0, err
+    assert out.strip() == f"{api.BASE_URL}/p/3"
+    (url, data), = site.posts  # the edit form, not the delete form
+    assert url == f"{api.BASE_URL}/p/3/edit"
+    assert data == {"csrf_token": "tok-123456", "course_id": "2290", "academic_year": "2026/27",
+                    "period": "2", "kind": "written", "attempt": "regular",
+                    "body_md": "## Question 1: new text"}
+
+
+def test_edit_dry_run_and_a_changed_period(site, tmp_path, capsys):
+    logged_in(site)
+    md = tmp_path / "p.md"
+    md.write_text("## Question 1: new text")
+
+    code, out, _ = run(["edit", "3", "--file", str(md), "--period", "P1", "--dry-run"], capsys)
+
+    assert code == 0 and "period               '1'" in out and "nothing sent" in out
+    assert site.posts == []
 
 
 def test_uu_routes_tentlog():
