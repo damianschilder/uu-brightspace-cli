@@ -107,6 +107,11 @@ def cmd_login(args) -> int:
             r = s.get(args.invite, timeout=api.TIMEOUT)
         except Exception as err:
             raise TentlogError(f"tentlog.nl did not answer: {err}") from err
+        if r.status_code == 404:
+            # A used-up or switched-off link is a 404 with tentlog's own explanation in the page.
+            main = api.parse_html(r.text).find("main")
+            reason = main.clean_text() if main is not None else ""
+            raise TentlogError(f"The invite link didn't let you in: {reason or 'not found (HTTP 404)'}")
         api.check(r, "the invite link")
         cookie = s.cookies.get(api.COOKIE, domain=api.HOST) or s.cookies.get(api.COOKIE)
         if not cookie:

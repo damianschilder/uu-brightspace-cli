@@ -180,6 +180,8 @@ class FakeSite:
                 return Response(api.BASE_URL + "/login", 200, LOGIN_PAGE)
             if isinstance(page, int):
                 return Response(api.BASE_URL + path, page, "Internal Server Error")
+            if isinstance(page, tuple):  # (status, body)
+                return Response(api.BASE_URL + path, *page)
             if page is None:
                 return Response(api.BASE_URL + path, 404, "not found")
             return Response(api.BASE_URL + path, 200, page)
@@ -335,6 +337,16 @@ def test_login_through_an_invite_link(site, capsys):
 
     assert code == 0 and "logged in" in out and site.cookie not in out + err
     assert api.saved_cookie() == site.cookie
+
+
+def test_a_full_invite_link_says_why(site, capsys):
+    # As tentlog answered on 12-11-2026 for a used-up link: a 404 with its own explanation.
+    site.pages["/i/full"] = (404, "<html><body><nav><a href='/login'>log in</a></nav><main><h1>This link is full</h1>"
+                                  "<p>This invite link isn't taking new people right now.</p></main></body></html>")
+
+    code, _, err = run(["login", "--invite", f"{api.BASE_URL}/i/full"], capsys)
+
+    assert code == 1 and "This link is full" in err and api.saved_cookie() is None
 
 
 def test_invite_link_elsewhere_is_refused(site, capsys):
