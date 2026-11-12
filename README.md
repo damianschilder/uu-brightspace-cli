@@ -513,7 +513,7 @@ the value of the `tentlog_session` cookie from a browser where you are logged in
 → Application or Storage → Cookies → tentlog.nl), or `--invite <url>`, which opens an invite link
 and keeps the login it gives. The invite route joins through that link and so makes a new
 account; to use an account you already have, take the cookie route. The cookie is saved
-owner-only in `tentlog/session.json` next to the CLI's other state (`TENTLOG_SESSION_FILE` to put
+owner-only in `tentlog-session.json` in the CLI's state folder (`UU_TENTLOG_SESSION_FILE` to put
 it elsewhere) and never printed.
 
 `new` reads the form as tentlog serves it, keeps its hidden fields, puts your Markdown file in the

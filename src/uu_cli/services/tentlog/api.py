@@ -7,7 +7,6 @@ makes one request, and nothing in this service walks the archive.
 from __future__ import annotations
 
 import json
-import os
 import re
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
@@ -37,8 +36,8 @@ class NotLoggedIn(TentlogError):
 # ---- the saved login cookie ----------------------------------------------------------------
 
 def session_file() -> Path:
-    """Where the tentlog_session cookie is kept: $TENTLOG_SESSION_FILE, else next to the other state."""
-    return Path(os.environ.get("TENTLOG_SESSION_FILE") or paths.STATE_PARENT / "tentlog" / "session.json")
+    """Where the tentlog_session cookie is kept: $UU_TENTLOG_SESSION_FILE, else in the CLI's state folder."""
+    return Path(env.get("UU_TENTLOG_SESSION_FILE") or paths.STATE_DIR / "tentlog-session.json")
 
 
 def saved_cookie() -> str | None:

@@ -210,7 +210,7 @@ def site(monkeypatch, tmp_path):
         **LOGGED_OUT,
     })
     monkeypatch.setattr(api, "_client", fake.session)
-    monkeypatch.setenv("TENTLOG_SESSION_FILE", str(tmp_path / "tentlog" / "session.json"))
+    monkeypatch.setenv("UU_TENTLOG_SESSION_FILE", str(tmp_path / "tentlog-session.json"))
     return fake
 
 
