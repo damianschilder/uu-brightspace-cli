@@ -233,8 +233,10 @@ def _match_option(f: api.Field, wanted: list[str]) -> str | None:
 def fill_form(form: api.Form, body: str, course: dict, year: str, period: str | None,
               kind: str | None, extra: dict[str, str]) -> tuple[dict, list[str]]:
     """The fields to send, and what couldn't be filled (field: why)."""
+    # tentlog shows a period as "P1" but its form's options are "1" … "4" and "summer".
+    periods = [period, re.sub(r"^(?:p|period)\s*(?=\d)", "", period.strip(), flags=re.I)] if period else []
     wanted = {"course": [str(course.get("id", "")), str(course.get("code", ""))],
-              "year": [year], "period": [period] if period else [], "type": [kind] if kind else []}
+              "year": [year], "period": periods, "type": [kind] if kind else []}
     data: dict[str, str] = {}
     problems: list[str] = []
     for f in form.fields:
@@ -307,6 +309,8 @@ def cmd_new(args) -> int:
     if not body.strip():
         raise TentlogError(f"{args.file} is empty.")
     extra = _parse_extra(args.field)
+    if getattr(args, "resit", False):
+        extra.setdefault("attempt", "resit")
     s = _logged_in_session()
     course = api.resolve_course(s, args.course)
     form = _new_form(s, course)
@@ -330,7 +334,8 @@ def cmd_new(args) -> int:
     except Exception as err:
         raise TentlogError(f"tentlog.nl did not answer: {err}") from err
     api.check(r, urlparse(form.action).path)
-    m = re.match(r"/p/(\d+)/?\Z", urlparse(r.url).path)
+    # A new protocol lands on /p/<id>/thanks (measured 12-11-2026).
+    m = re.match(r"/p/(\d+)(?:/thanks)?/?\Z", urlparse(r.url).path)
     if not m:
         raise TentlogError(f"tentlog did not open a new protocol (ended on {r.url}); the form may "
                            "have an error. Check with --dry-run and `uu tentlog form`.")

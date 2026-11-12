@@ -1,8 +1,9 @@
 """uu tentlog against canned pages, no network.
 
 The logged-out pages are trimmed copies of tentlog.nl as served on 12-11-2026. The logged-in
-pages (header, a course with protocols, the /new form) are INVENTED: the real ones need an
-account, so their markup is a guess in the site's style, to test the parsing and the form filling.
+header and a course with protocols are INVENTED, in the site's style. The /new form has the real
+form's fields, types and options as `uu tentlog form` printed them on 12-11-2026; its markup
+around them is a guess.
 """
 
 from __future__ import annotations
@@ -108,30 +109,27 @@ P2 = HEAD_OUT + """
 
 LOGIN_PAGE = HEAD_OUT + "<section><h1>Invite only, for now</h1></section>" + FOOT
 
-# INVENTED: the logged-in /new form (the real one is unknown), in the style of the site's feedback form.
+# The /new form: fields, types and options as on the real form (12-11-2026); the markup is a guess.
 NEW_FORM = HEAD_IN + """
 <section box-="round"><h1>write a protocol</h1>
-  <form method="post" action="/new" class="stack">
+  <form method="post" class="stack">
     <input type="hidden" name="csrf_token" value="tok-123456">
-    <label for="course_id">course</label>
-    <select id="course_id" name="course_id" required>
-      <option value="">choose a course</option>
-      <option value="2290">INFOMAIS Adaptive interactive systems</option>
-      <option value="2308">INFOMDIS Data intensive systems</option>
-    </select>
-    <select name="exam_year" required>
+    <input type="hidden" name="course_id" value="2290">
+    <select name="academic_year" required>
       <option value="2026/27" selected>2026/27</option>
       <option value="2025/26">2025/26</option>
     </select>
-    <select name="exam_period" required>
-      <option value="P1">period 1</option><option value="P2">period 2</option>
-      <option value="P3">period 3</option><option value="P4">period 4</option>
+    <select name="period" required>
+      <option value="1" selected>1</option><option value="2">2</option><option value="3">3</option>
+      <option value="4">4</option><option value="summer">summer</option>
     </select>
-    <fieldset><legend>kind of exam</legend>
-      <label><input type="radio" name="exam_type" value="written" required checked> written</label>
-      <label><input type="radio" name="exam_type" value="oral" required> oral</label>
-      <label><input type="radio" name="exam_type" value="resit" required> resit</label>
-    </fieldset>
+    <select name="kind" required>
+      <option value="written" selected>written</option><option value="oral">oral</option>
+      <option value="other">other</option>
+    </select>
+    <select name="attempt" required>
+      <option value="regular" selected>regular</option><option value="resit">resit</option>
+    </select>
     <div data-md-editor data-preview-url="/preview">
       <textarea name="body_md" required></textarea>
     </div>
@@ -169,7 +167,7 @@ class FakeSite:
             logged = s.cookies.get(api.COOKIE) == site.cookie
             if method == "POST":
                 site.posts.append((url, data))
-                return Response(api.BASE_URL + "/p/42")
+                return Response(api.BASE_URL + "/p/42/thanks")  # where tentlog lands after a new protocol
             if path in site.invites:
                 s.cookies.set(api.COOKIE, site.invites[path], domain=api.HOST, path="/")
                 return Response(api.BASE_URL + "/")
@@ -379,9 +377,9 @@ def test_form_lists_every_field_and_option(site, capsys):
     code, out, _ = run(["form", "--course", "INFOMAIS"], capsys)
 
     assert code == 0
-    assert out.splitlines()[0] == f"POST {api.BASE_URL}/new"
-    assert "course_id" in out and "'2290'  INFOMAIS Adaptive interactive systems" in out
-    assert "exam_type" in out and "radio required" in out and "'oral'" in out
+    assert out.splitlines()[0] == f"POST {api.BASE_URL}/new?course=2290"
+    assert "course_id" in out and "hidden  value='2290'" in out
+    assert "kind" in out and "select required" in out and "'oral'" in out and "'resit'" in out
     assert "body_md" in out and "textarea required" in out
     assert "tok-123456" not in out  # the token is shown as "as served"
 
@@ -397,18 +395,20 @@ def test_form_json(site, capsys):
     _, out, _ = run(["form", "--json"], capsys)
 
     fields = {f["name"]: f for f in json.loads(out)["fields"]}
-    assert fields["exam_period"]["options"][0] == {"value": "P1", "label": "period 1"}
-    assert fields["exam_type"]["value"] == "written" and fields["csrf_token"]["type"] == "hidden"
+    assert fields["period"]["options"][-1] == {"value": "summer", "label": "summer"}
+    assert fields["kind"]["value"] == "written" and fields["csrf_token"]["type"] == "hidden"
 
 
-def test_new_fills_the_form(site):
-    form = api.protocol_form(NEW_FORM, api.BASE_URL + "/new")
+@pytest.mark.parametrize("period", ["P3", "period 3", "3"])
+def test_new_fills_the_form(site, period):
+    form = api.protocol_form(NEW_FORM, api.BASE_URL + "/new?course=2290")
     data, problems = commands.fill_form(form, "## Question 1: joins\n...", {"id": 2290, "code": "INFOMAIS"},
-                                        "2025/26", "period 3", "oral", {})
+                                        "2025/26", period, "oral", {})
 
     assert problems == []
-    assert data == {"csrf_token": "tok-123456", "course_id": "2290", "exam_year": "2025/26",
-                    "exam_period": "P3", "exam_type": "oral", "body_md": "## Question 1: joins\n..."}
+    assert data == {"csrf_token": "tok-123456", "course_id": "2290", "academic_year": "2025/26",
+                    "period": "3", "kind": "oral", "attempt": "regular",
+                    "body_md": "## Question 1: joins\n..."}
 
 
 def test_new_dry_run_sends_nothing(site, tmp_path, capsys):
@@ -420,9 +420,9 @@ def test_new_dry_run_sends_nothing(site, tmp_path, capsys):
                          capsys)
 
     assert code == 0, err
-    assert out.splitlines()[0] == f"POST {api.BASE_URL}/new"
-    assert "course_id            '2290'" in out and "exam_type            'written'" in out
-    assert "exam_year            '2026/27'" in out or "exam_year" in out
+    assert out.splitlines()[0] == f"POST {api.BASE_URL}/new?course=2290"
+    assert "course_id            '2290'" in out and "kind                 'written'" in out
+    assert "period               '1'" in out and "attempt              'regular'" in out
     assert "characters)" in out and "nothing sent" in out
     assert site.posts == []
 
@@ -435,8 +435,8 @@ def test_new_without_a_mappable_value_stops_and_lists_the_fields(site, tmp_path,
     code, out, err = run(["new", "--course", "INFOMAIS", "--file", str(md), "--period", "P9"], capsys)
 
     assert code == 1
-    assert "exam_period: none of its options is 'P9'" in err
-    assert "--field name=value" in err and "'P4'  period 4" in err
+    assert "period: none of its options is 'P9'" in err
+    assert "--field name=value" in err and "'summer'" in err
     assert site.posts == []
 
 
@@ -445,13 +445,14 @@ def test_new_field_overrides_and_submits(site, tmp_path, capsys):
     md = tmp_path / "p.md"
     md.write_text("## Question 1: x\nsomething")
 
-    code, out, err = run(["new", "--course", "INFOMAIS", "--file", str(md), "--field", "exam_period=P2"],
-                         capsys)
+    code, out, err = run(["new", "--course", "INFOMAIS", "--file", str(md), "--field", "period=summer",
+                          "--resit"], capsys)
 
     assert code == 0, err
     assert out.strip() == f"{api.BASE_URL}/p/42"
     (url, data), = site.posts
-    assert data["exam_period"] == "P2" and data["csrf_token"] == "tok-123456"
+    assert url == f"{api.BASE_URL}/new?course=2290"
+    assert data["period"] == "summer" and data["attempt"] == "resit" and data["csrf_token"] == "tok-123456"
     assert data["body_md"] == "## Question 1: x\nsomething"
 
 

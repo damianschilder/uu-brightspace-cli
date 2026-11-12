@@ -71,8 +71,9 @@ def main(argv: list[str] | None = None, prog: str | None = None) -> None:
     ne.add_argument("--course", required=True, metavar="CODE|id", help="Course code or id")
     ne.add_argument("--file", required=True, help="The protocol as Markdown")
     ne.add_argument("--year", help="Exam year, e.g. 2026/27 (default: this academic year)")
-    ne.add_argument("--period", help="Exam period, e.g. P1")
-    ne.add_argument("--type", help="Exam type, e.g. written")
+    ne.add_argument("--period", help="Exam period: 1 to 4 (or P1 to P4), or summer")
+    ne.add_argument("--type", help="Exam type: written, oral or other")
+    ne.add_argument("--resit", action="store_true", help="The exam was a resit (default: the regular attempt)")
     ne.add_argument("--field", action="append", metavar="NAME=VALUE",
                     help="Set a form field yourself (repeatable)")
     ne.add_argument("--dry-run", action="store_true",
