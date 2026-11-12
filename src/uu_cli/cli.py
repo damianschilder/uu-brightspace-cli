@@ -19,14 +19,15 @@ SERVICES = {
     "library": ("uu_cli.services.library.cli", "journal articles through UU's library"),
     "osiris": ("uu_cli.services.osiris.cli", "the course catalogue (Osiris Student)"),
     "remindo": ("uu_cli.services.remindo.cli", "your exams and results (Remindo)"),
+    "tentlog": ("uu_cli.services.tentlog.cli", "students' exam memory protocols (tentlog.nl)"),
 }
 
 # Old service names that keep working.
 ALIASES = {"papers": "library"}
 
 # The services `uu login` takes. The library has no login of its own: you log in in its
-# window, when UU asks.
-LOGINS = [name for name in SERVICES if name != "library"]
+# window, when UU asks. tentlog has no UU login: `uu tentlog login` keeps its own cookie.
+LOGINS = [name for name in SERVICES if name not in ("library", "tentlog")]
 
 
 def main(argv: list[str] | None = None) -> None:

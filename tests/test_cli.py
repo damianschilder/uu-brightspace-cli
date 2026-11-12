@@ -36,6 +36,14 @@ def test_konjoin_help_lists_every_command(state):
         assert command in result.stdout
 
 
+def test_tentlog_help_lists_every_command(state):
+    result = cli("-m", "uu_cli", "tentlog", "--help", state=state)
+
+    assert result.returncode == 0
+    for command in ["search", "course", "show", "login", "logout", "status", "form", "new"]:
+        assert command in result.stdout
+
+
 @pytest.mark.parametrize("service", ["library", "papers"])  # papers: the old name
 def test_library_help_lists_every_command(state, service):
     result = cli("-m", "uu_cli", service, "--help", state=state)
