@@ -217,7 +217,9 @@ def browser_login(ctx: BrowserContext, start_url: str, name: str = "Brightspace"
     target = urlparse(start_url).hostname
 
     print(f"[AUTH] Navigating to {name}...", file=sys.stderr)
-    page.goto(start_url, wait_until="load", timeout=30_000)
+    # domcontentloaded, not load: _reach_login_form polls the redirects itself, and a page
+    # resource that never finishes made "load" time out in 2 of 3 tries (09-11-2026).
+    page.goto(start_url, wait_until="domcontentloaded", timeout=60_000)
     if not _reach_login_form(page, start_url):
         print(f"[AUTH] ✓ Already logged in at UU: {page.url}", file=sys.stderr)
         return
@@ -227,7 +229,7 @@ def browser_login(ctx: BrowserContext, start_url: str, name: str = "Brightspace"
     window = browser.open_window(ctx)
     try:
         win_page = window.new_page()
-        win_page.goto(start_url, wait_until="load", timeout=30_000)
+        win_page.goto(start_url, wait_until="domcontentloaded", timeout=60_000)
         try:
             _reach_login_form(win_page, start_url)  # answer SURFconext's picker for you
         except RuntimeError:
