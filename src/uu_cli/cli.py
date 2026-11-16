@@ -70,14 +70,25 @@ def login(argv: list[str]) -> int:
     common.add_login_options(p)
     args = p.parse_args(argv)
 
+    from uu_cli.login import CredentialsRejected
+
     failed = []
+    names = list(dict.fromkeys(args.services))
     with common.browser_for(args.session_dir) as ctx:
-        for name in dict.fromkeys(args.services):
+        for i, name in enumerate(names):
             service = importlib.import_module(SERVICES[name][0])
             if service.OWN_FILES:
                 browser.own_files_only(ctx, service.OWN_FILES)
             try:
                 status = service.login(ctx, args)
+            except CredentialsRejected as err:
+                # The next service gets the same Solis-id and password, and UU the same answer:
+                # stop, rather than make you wait for it (16-11-2026).
+                print(f"ERROR: {name}: {err}", file=sys.stderr)
+                if rest := names[i + 1:]:
+                    print(f"[AUTH] Not trying {', '.join(rest)} with them.", file=sys.stderr)
+                failed += names[i:]
+                break
             except Exception as err:  # one service's page broke: the others may still work
                 print(f"ERROR: {name}: {err}", file=sys.stderr)
                 status = 1

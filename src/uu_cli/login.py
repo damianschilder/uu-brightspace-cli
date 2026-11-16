@@ -32,6 +32,16 @@ UU_CODE_FIELD = "#nffc"
 # How long the --auth browser window waits for you to finish logging in.
 WINDOW_TIMEOUT_S = 300
 
+# The Solis-id form after the password: UU sent it back, so it didn't take the password. A
+# new page with the form counts once it has stayed FORM_SETTLED_S; the form still standing
+# FORM_BACK_S after the click counts in any case (UU never answered with a new page).
+FORM_SETTLED_S = 1.0
+FORM_BACK_S = 5.0
+
+
+class CredentialsRejected(RuntimeError):
+    """UU didn't accept the Solis-id or password: the next service would get the same answer."""
+
 
 @dataclass(frozen=True)
 class Site:
@@ -115,17 +125,31 @@ def do_login(ctx: BrowserContext, start_url: str, solisid: str, password: str,
     if not _reach_login_form(page, urlparse(start_url).hostname):
         print(f"[AUTH] ✓ Already logged in at UU: {page.url}", file=sys.stderr)
         return
+    # When the page moved on after the password (None: no password sent), so _after_password
+    # can tell a form UU sent back from the one still standing before UU answered.
+    moved: list[float] | None = None
+
+    def on_navigated(frame) -> None:
+        if frame == page.main_frame:
+            moved.append(time.monotonic())
+
     if page.locator("#Ecom_User_ID").count():
         print(f"[AUTH] At NISP form: {page.url}", file=sys.stderr)
         print("[AUTH] Filling credentials...", file=sys.stderr)
         page.fill("#Ecom_User_ID", solisid)
         page.fill("#Ecom_Password", password)
+        moved = []
+        page.on("framenavigated", on_navigated)
         page.click("#loginButton2")
         print("[AUTH] Waiting for OTP form...", file=sys.stderr)
     else:
         print(f"[AUTH] Still logged in at UU, but {name} wants a code too.", file=sys.stderr)
     target = urlparse(start_url).hostname
-    otp_sel = _after_password(page, target)
+    try:
+        otp_sel = _after_password(page, target, moved=moved)
+    finally:
+        if moved is not None:
+            page.remove_listener("framenavigated", on_navigated)
     print(f"[AUTH] URL: {page.url}", file=sys.stderr)
     if otp_sel is None:  # UU asks no code for some services
         print(f"[AUTH] ✓ Logged in without a code: {page.url}", file=sys.stderr)
@@ -177,11 +201,15 @@ _OTP_FIELD_JS = (
 )
 
 
-def _after_password(page: Page, target_host: str | None, timeout_s: float = 20) -> str | None:
+def _after_password(page: Page, target_host: str | None, timeout_s: float = 20,
+                    moved: list[float] | None = None) -> str | None:
     """After the password: the OTP field's selector, or None when it went on to target_host without one.
 
     UU asks no code for some services (edu.nl): then SURFconext's consent page, if any, and
-    the service follow straight away.
+    the service follow straight away. moved: when the page moved on since the password was
+    sent (do_login keeps it). A wrong password brings UU's form back on a new page: that
+    counts once the page has stayed FORM_SETTLED_S, not FORM_BACK_S after the click
+    (16-11-2026: a wrong password took that long to report).
     """
     start = time.monotonic()
     deadline = start + timeout_s
@@ -193,8 +221,10 @@ def _after_password(page: Page, target_host: str | None, timeout_s: float = 20) 
                 _give_consent(page)
             elif host != target_host:  # UU: login.uu.nl, and the code on mfa.uu.nl
                 if page.locator("#Ecom_Password").count():
-                    if time.monotonic() - start > 5:  # the form came back
-                        raise RuntimeError("UU didn't accept the Solis-id or password.")
+                    now = time.monotonic()
+                    sent_back = bool(moved) and now - moved[-1] >= FORM_SETTLED_S
+                    if sent_back or now - start > FORM_BACK_S:  # the form came back
+                        raise CredentialsRejected("UU didn't accept the Solis-id or password.")
                 elif otp_sel := page.evaluate(_OTP_FIELD_JS):
                     return otp_sel
             if host == target_host:

@@ -465,6 +465,7 @@ class FakeUU:
         self.filesender_terms = False  # SURFfilesender's one-time terms page was accepted
         self.step_up: set[str] = {"bookings"}  # services UU asks a code for even while you're logged in
         self.asks_code = True       # UU asks a code after the password (it doesn't for edu.nl)
+        self.password_posts = 0     # Solis-id forms sent to UU, right or wrong
         self.consent_needed: set[str] = set()  # services SURFconext still asks your consent for
         self.consents: list[str] = []  # services you gave consent for
 
@@ -517,6 +518,7 @@ class FakeUU:
             return _html(route, LOGIN_FORM.format(sp=sp) + you)
         form = {k: v[0] for k, v in parse_qs(req.post_data or "").items()}
         if query.get("sid") == ["0"]:
+            self.password_posts += 1
             if form.get("Ecom_User_ID") == SOLISID and form.get("Ecom_Password") == PASSWORD:
                 if not self.asks_code:
                     return self._back_to(route, sp)

@@ -8,7 +8,7 @@ import pyotp
 import pytest
 
 from fake_uu import PASSWORD, SOLISID, TOTP_SECRET
-from uu_cli import auth, env, paths
+from uu_cli import auth, env, login, paths
 from uu_cli.auth.credentials import load_creds
 from uu_cli.cli import main as uu
 from uu_cli.services.brightspace.cli import main as brightspace
@@ -54,6 +54,22 @@ def test_login_says_which_services_it_could_not_log_in_to(fake_uu, capsys):
 
     assert code == 1
     assert "Cannot log in" in err and "Not logged in to konjoin." in err
+
+
+@pytest.mark.browser
+def test_login_stops_at_a_wrong_password(fake_uu, at_terminal, monkeypatch, capsys):
+    """UU's form coming back is the answer: say so then, and don't send the same details to the
+    next service (16-11-2026: a wrong password took a fixed wait, then a second try for bookings)."""
+    monkeypatch.setattr("getpass.getpass", lambda prompt="": "wrong")
+    monkeypatch.setattr(login, "FORM_BACK_S", 60)  # only the form coming back can end the wait
+
+    code, _, err = run(uu, ["login", "brightspace", "bookings"], capsys)
+
+    assert code == 1
+    assert "ERROR: brightspace: UU didn't accept the Solis-id or password." in err
+    assert "Not trying bookings with them." in err
+    assert "Not logged in to brightspace, bookings." in err
+    assert fake_uu.password_posts == 1
 
 
 def test_login_needs_a_service(capsys):
