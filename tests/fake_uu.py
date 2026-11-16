@@ -421,6 +421,7 @@ class FakeUU:
         self.clicks_issue = False   # you click "Download full issue" instead
         self.after_library_login = f"{LIBRARY}/article"  # where the proxy sends you after UU's login
         self.proxy_refuses = False  # the proxy answers a PDF's login link with its own "not available"
+        self.pdf_as_attachment = False  # the PDF comes as a download (Content-Disposition: attachment)
         self.elsewhere: list[str] = []  # requests for hosts this fake doesn't serve (aborted)
         self.gitlab_logins = 0      # completed sign-ins at GitLab
         self.gitlab_two_factor = False  # you turned on GitLab's own two-factor login
@@ -645,6 +646,14 @@ class FakeUU:
             if logged_in and target.path.endswith(".pdf"):  # a publisher's PDF, proxied
                 if self.proxy_refuses:
                     return _html(route, "<h1>This resource is not available</h1>")
+                if self.pdf_as_attachment:
+                    # EZproxy's own answer is a server-side 302 to the PDF, so the browser's first
+                    # navigation is the download itself. _redirect hops client-side (see there), so
+                    # stand in for that 302 by answering with the PDF right here.
+                    return route.fulfill(status=200, body=ARTICLE_PDF, headers={
+                        "Content-Type": "application/pdf",
+                        "Content-Disposition": f'attachment; filename="{target.path.rsplit("/", 1)[-1]}"',
+                    })
                 return _redirect(route, f"{LIBRARY}{target.path}")
             if logged_in:
                 return _redirect(route, f"{LIBRARY}/article")
@@ -662,8 +671,10 @@ class FakeUU:
             clicks = by_hand and (self.clicks_pdf or self.clicks_issue)
             return _html(route, ARTICLE.format(meta=meta, pdf=self.article_pdf) + (you if clicks else ""))
         if path == self.article_pdf or path.startswith("/content/pdf/"):  # SpringerLink's PDFs
-            return route.fulfill(status=200, body=ARTICLE_PDF,
-                                 headers={"Content-Type": "application/pdf"})
+            headers = {"Content-Type": "application/pdf"}
+            if self.pdf_as_attachment:
+                headers["Content-Disposition"] = f'attachment; filename="{path.rsplit("/", 1)[-1]}"'
+            return route.fulfill(status=200, body=ARTICLE_PDF, headers=headers)
         if path == "/issue/download":
             return route.fulfill(status=200, body=ISSUE_ZIP, headers={
                 "Content-Type": "application/zip",

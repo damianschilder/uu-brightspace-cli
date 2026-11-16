@@ -228,6 +228,26 @@ def test_get_opens_the_pdf_of_a_site_outside_the_proxy_directly(window, fake_uu,
 
 
 @pytest.mark.browser
+def test_get_saves_a_link_that_is_the_pdf_itself(window, fake_uu, state, capsys):
+    # A direct PDF link (16-11-2026, from a Claude box): with the library session from an earlier
+    # run, the proxy's login link sends the window straight to the PDF, and a PDF sent as an
+    # attachment is a download. That download ended the very first goto with "Page.goto: Download
+    # is starting", and uu stopped there without saving it.
+    fake_uu.clicks_pdf = False
+    run(library, ["get", DOI, "-o", str(state / "first")], capsys)  # the library session
+    fake_uu.pdf_as_attachment = True
+
+    code, out, err = run(library, ["get", f"https://link.springer.com/content/pdf/{DOI}.pdf",
+                                   "-o", str(state)], capsys)
+
+    assert code == 0, err
+    assert "Download is starting" not in err
+    assert (state / PDF_NAME).read_bytes() == ARTICLE_PDF
+    assert f"Saved: {state / PDF_NAME}" in out
+    assert fake_uu.library_logins == 1  # the second run went straight to the PDF
+
+
+@pytest.mark.browser
 def test_get_closes_the_tab_when_the_proxy_does_not_serve_the_pdf(window, fake_uu, state, monkeypatch,
                                                                    capsys):
     fake_uu.clicks_pdf = False

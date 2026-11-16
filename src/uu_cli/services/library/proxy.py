@@ -79,7 +79,15 @@ def open_article(ctx: BrowserContext, article: str, out_dir: Path, doi: str | No
     login_tab: Page | None = None  # the tab that went through the proxy's login link
     try:
         page = window.new_page()
-        page.goto(proxy_url(article), wait_until="commit", timeout=60_000)
+        try:
+            page.goto(proxy_url(article), wait_until="commit", timeout=60_000)
+        except PlaywrightError as err:
+            # A link that is the PDF itself, sent as an attachment, ends this first navigation in a
+            # download: the page's download handler has it, and the loop below saves it. Measured
+            # 16-11-2026 with a direct PDF link and a live library session: the proxy goes straight
+            # to the PDF, and uu stopped here without saving it.
+            if "Download is starting" not in str(err):
+                raise
         deadline = time.monotonic() + WINDOW_TIMEOUT_S
         while time.monotonic() < deadline:
             while found:
