@@ -174,6 +174,43 @@ def test_ctrl_c_is_not_hidden_by_the_window_closing(tmp_path, monkeypatch):
         proxy.open_article(None, f"https://doi.org/{DOI}", tmp_path, DOI)
 
 
+@pytest.mark.parametrize("keep_open", [False, True])
+def test_a_pdf_that_comes_by_twice_is_saved_once(keep_open, tmp_path, monkeypatch):
+    # A PDF shown in a tab gives two answers, the tab's and the viewer's. JSTOR stamps every copy,
+    # so the two differ, and on 29-11-2026 one article became two files.
+    stamps = iter([b"%PDF copy 1", b"%PDF copy 2"])
+    handlers = {}
+
+    def pdf():
+        return SimpleNamespace(
+            url="https://www.jstor.org/stable/pdf/747969.pdf?refreqid=x", status=200,
+            headers={"content-type": "application/pdf"}, body=lambda: next(stamps),
+            request=SimpleNamespace(is_navigation_request=lambda: True))
+
+    def goto(*_, **__):
+        handlers["response"](pdf())
+        handlers["response"](pdf())
+
+    def wait(_ms):
+        raise KeyboardInterrupt  # with keep_open the window would stay until you close it
+
+    page = SimpleNamespace(goto=goto, is_closed=lambda: False, wait_for_timeout=wait,
+                           url="https://www.jstor.org/stable/pdf/747969.pdf")
+    window = SimpleNamespace(on=handlers.__setitem__, new_page=lambda: page, pages=[page],
+                             cookies=lambda: [], browser=SimpleNamespace(close=lambda: None))
+    monkeypatch.setattr(proxy.browser, "open_window", lambda ctx: window)
+    ctx = SimpleNamespace(add_cookies=lambda cookies: None)
+
+    try:
+        proxy.open_article(ctx, "https://doi.org/10.2307/747969", tmp_path, "10.2307/747969",
+                           keep_open=keep_open)
+    except KeyboardInterrupt:
+        assert keep_open
+
+    assert [p.name for p in tmp_path.iterdir()] == ["10.2307_747969.pdf"]
+    assert (tmp_path / "10.2307_747969.pdf").read_bytes() == b"%PDF copy 1"
+
+
 @pytest.mark.parametrize("argv", [["open", DOI], ["get", DOI], ["watch"]])
 def test_the_window_needs_a_screen(argv, monkeypatch, capsys):
     monkeypatch.setattr(sys, "platform", "linux")

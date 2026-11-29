@@ -102,6 +102,7 @@ def open_article(ctx: BrowserContext, article: str, out_dir: Path, doi: str | No
     fetched_at = 0.0  # when `get` opened the PDF; 0 while it hasn't
     login_tab: Page | None = None  # the tab that went through the proxy's login link
     tried: set[str] = set()  # the files opened for a reader page: each one once
+    taken: set[str] = set()  # the addresses a PDF was saved from
     try:
         page = window.new_page()
         try:
@@ -115,10 +116,18 @@ def open_article(ctx: BrowserContext, article: str, out_dir: Path, doi: str | No
                 raise
         deadline = time.monotonic() + WINDOW_TIMEOUT_S
         while time.monotonic() < deadline:
-            while found:
+            # One PDF closes the window, so what else waits then is left: a PDF shown in a tab
+            # comes by twice (the tab's own answer and the viewer's), and a site that stamps
+            # every copy (JSTOR, 29-11-2026) made that two files. With keep_open, an address
+            # that gave its PDF gives it once.
+            while found and not (saved and not keep_open):
                 item = found.pop(0)
+                if _where(item.url) in taken:
+                    continue
                 own = doi_of(item.url)
                 path = _save(item, window, out_dir, own or doi or "article", others)
+                if path:
+                    taken.add(_where(item.url))
                 if path and path not in saved:
                     saved.append(path)
                     print(f"Saved: {path}")
