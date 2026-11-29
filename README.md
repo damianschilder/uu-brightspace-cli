@@ -272,6 +272,19 @@ window, through the proxy when the address is the publisher's own, and saves it 
 within half a minute, the window stays open and asks you to open it yourself. One
 article per run, always in a window on your screen: never a download in the background.
 
+Some publishers set no such tag, and their "PDF" button opens a reader: a web page that
+shows the PDF, so no file reaches the window. That goes for the sites on Atypon's platform
+(Taylor & Francis, SAGE, ACM, Hogrefe; their addresses look like `/doi/full/10.…`). There
+`get` takes the PDF link the article's own page carries and opens the file behind it
+(`/doi/pdf/<doi>?download=true`, at Wiley `/doi/pdfdirect/`), and on JSTOR the file of the
+`/stable/` page. A page without a PDF link gives you no access, and nothing is guessed. In
+`open` the same holds once your click lands on a reader: the window opens the file itself
+and saves it. These addresses are the ones Zotero's translators use for those sites.
+
+A site that turns the window away (ScienceDirect, APA PsycNet and IEEE Xplore answer it
+with a 403 or 418) stays turned away: the window is not disguised as something else. For
+those, `link` gives the address for your own browser.
+
 `link` prints the same proxy link without opening anything, one line per DOI or address.
 Open it in the browser you already use: it logs in when UU asks, the way the library's own
 links do. It needs no screen and no session of its own, so it also works over SSH.

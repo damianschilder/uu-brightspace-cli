@@ -297,6 +297,142 @@ def test_get_asks_you_to_take_over_when_the_pdf_does_not_come(window, fake_uu, s
     assert "didn't come by itself: open or download it in the window" in err
 
 
+# ── a publisher whose page names no PDF, or shows it in a reader ───────────────
+
+TF_DOI = "10.1080/0163853X.2011.594421"
+TF_PDF = "10.1080_0163853X.2011.594421.pdf"
+TF_FILE = f"/doi/pdf/{TF_DOI}?download=true"
+TF = "https://www-tandfonline-com.utrechtuniversity.idm.oclc.org"
+
+
+@pytest.mark.parametrize("url, file", [
+    # A reader, and the PDF's address that sends a browser on to it.
+    (f"{TF}/doi/epdf/{TF_DOI}?needAccess=true", f"{TF}{TF_FILE}"),
+    (f"{TF}/doi/pdf/{TF_DOI}", f"{TF}{TF_FILE}"),
+    ("https://journals.sagepub.com/doi/reader/10.1177/1050651910380372",
+     "https://journals.sagepub.com/doi/pdf/10.1177/1050651910380372?download=true"),
+    # A DOI with a slash of its own (Hogrefe).
+    ("https://econtent.hogrefe.com/doi/epdf/10.1026/0012-1924/a000225",
+     "https://econtent.hogrefe.com/doi/pdf/10.1026/0012-1924/a000225?download=true"),
+    # Wiley keeps the file elsewhere, through the proxy as well.
+    ("https://onlinelibrary-wiley-com.utrechtuniversity.idm.oclc.org/doi/epdf/10.1002/acp.1234",
+     "https://onlinelibrary-wiley-com.utrechtuniversity.idm.oclc.org/doi/pdfdirect/10.1002/acp.1234"
+     "?download=true"),
+    # The file's own address, an article's page, and a site with other addresses: no reader.
+    (f"{TF}{TF_FILE}", None),
+    (f"{TF}/doi/full/{TF_DOI}", None),
+    (f"{TF}/doi/{TF_DOI}", None),
+    ("https://link.springer.com/article/10.1007/s10462-023-10512-3", None),
+    ("https://www.sciencedirect.com/science/article/pii/S0950705125006100", None),
+])
+def test_the_file_behind_a_reader(url, file):
+    assert proxy.reader_file(url) == file
+
+
+@pytest.mark.parametrize("page, links, file", [
+    # The page links to its own reader: the file. Another article's link doesn't count.
+    (f"{TF}/doi/full/{TF_DOI}",
+     [f"{TF}/doi/epdf/10.1080/another.article", f"{TF}/doi/epdf/{TF_DOI}?needAccess=true"],
+     f"{TF}{TF_FILE}"),
+    (f"{TF}/doi/full/{TF_DOI}", [f"{TF}/doi/epdf/10.1080/another.article"], None),
+    # A link that is the file already stays as the page has it.
+    ("https://dl.acm.org/doi/10.1145/3290605.3300233",
+     ["https://dl.acm.org/doi/pdf/10.1145/3290605.3300233?download=true"],
+     "https://dl.acm.org/doi/pdf/10.1145/3290605.3300233?download=true"),
+    ("https://onlinelibrary.wiley.com/doi/full/10.1002/acp.1234",
+     ["https://onlinelibrary.wiley.com/doi/pdfdirect/10.1002/acp.1234"],
+     "https://onlinelibrary.wiley.com/doi/pdfdirect/10.1002/acp.1234"),
+    # The same DOI, written differently in the link.
+    ("https://journals.sagepub.com/doi/10.1177/0022057409189001-205",
+     ["https://journals.sagepub.com/doi/pdf/10.1177/0022057409189001%2D205"],
+     "https://journals.sagepub.com/doi/pdf/10.1177/0022057409189001%2D205?download=true"),
+    # No link to the PDF: no access, or a site whose addresses only look the same (APA).
+    (f"{TF}/doi/full/{TF_DOI}", [f"{TF}/doi/abs/{TF_DOI}"], None),
+    ("https://psycnet.apa.org/doi/10.1037/0278-7393.23.1.88", [], None),
+    # A reader is not an article's page: the window opens its file in `open` as well.
+    (f"{TF}/doi/epdf/{TF_DOI}", [f"{TF}/doi/pdf/{TF_DOI}"], None),
+    # JSTOR, by its own address and through the proxy; not for a page that isn't an article.
+    ("https://www.jstor.org/stable/748198", [],
+     "https://www.jstor.org/stable/pdfplus/748198.pdf?acceptTC=true"),
+    ("https://www-jstor-org.utrechtuniversity.idm.oclc.org/stable/10.2307/747969", [],
+     "https://www-jstor-org.utrechtuniversity.idm.oclc.org/stable/pdfplus/10.2307/747969.pdf"
+     "?acceptTC=true"),
+    ("https://www.jstor.org/journal/readresequar", [], None),
+    ("https://www.example.org/stable/748198", [], None),
+])
+def test_the_pdf_of_a_page_that_names_none(page, links, file):
+    assert proxy.linked_pdf(page, links) == file
+
+
+@pytest.fixture
+def atypon(fake_uu):
+    """The article is on Atypon's platform: the proxy sends the window to /doi/full/<doi>."""
+    fake_uu.after_library_login = f"https://utrechtuniversity.idm.oclc.org/doi/full/{TF_DOI}"
+    return fake_uu
+
+
+@pytest.mark.browser
+def test_get_fetches_the_file_when_the_page_names_no_pdf(window, atypon, state, capsys):
+    atypon.clicks_pdf = False
+
+    code, out, err = run(library, ["get", TF_DOI, "-o", str(state)], capsys)
+
+    assert code == 0, err
+    assert (state / TF_PDF).read_bytes() == ARTICLE_PDF
+    assert f"Saved: {state / TF_PDF}" in out
+    assert atypon.doi_pages == [f"/doi/full/{TF_DOI}", TF_FILE]  # no reader, no other article
+    assert ("Opening the article's PDF: "
+            f"https://utrechtuniversity.idm.oclc.org/doi/pdf/{TF_DOI}\n") in err
+    assert "sent as a PDF, but" not in err  # the download is read once, not fetched again
+
+
+@pytest.mark.browser
+def test_open_fetches_the_file_when_your_click_opens_a_reader(window, atypon, state, capsys):
+    code, out, err = run(library, ["open", TF_DOI, "-o", str(state)], capsys)
+
+    assert code == 0, err
+    assert (state / TF_PDF).read_bytes() == ARTICLE_PDF
+    assert atypon.doi_pages == [f"/doi/full/{TF_DOI}", f"/doi/epdf/{TF_DOI}?needAccess=true", TF_FILE]
+    assert "shows the PDF in a reader: opening the file itself" in err
+
+
+@pytest.mark.browser
+def test_open_leaves_the_article_page_to_you(window, atypon, state, monkeypatch, capsys):
+    # `open` fetches nothing by itself: only your click on "PDF" leads to the file.
+    atypon.clicks_pdf = False
+    monkeypatch.setattr(proxy, "WINDOW_TIMEOUT_S", 2)
+
+    code, _, err = run(library, ["open", TF_DOI, "-o", str(state)], capsys)
+
+    assert code == 1 and "No PDF saved" in err
+    assert atypon.doi_pages == [f"/doi/full/{TF_DOI}"]
+
+
+@pytest.mark.browser
+def test_get_guesses_no_file_the_page_does_not_link(window, atypon, state, monkeypatch, capsys):
+    # No "PDF" button: you have no access there, and the file's address would be a guess.
+    atypon.doi_pdf_link = False
+    monkeypatch.setattr(proxy, "WINDOW_TIMEOUT_S", 2)
+
+    code, _, err = run(library, ["get", TF_DOI, "-o", str(state)], capsys)
+
+    assert code == 1 and "No PDF saved" in err
+    assert atypon.doi_pages == [f"/doi/full/{TF_DOI}"]
+    assert "Opening the article's PDF" not in err
+
+
+@pytest.mark.browser
+def test_a_file_that_sends_you_back_to_the_reader_is_opened_once(window, atypon, state, monkeypatch,
+                                                                 capsys):
+    atypon.doi_file_refused = True
+    monkeypatch.setattr(proxy, "WINDOW_TIMEOUT_S", 4)
+
+    code, _, err = run(library, ["open", TF_DOI, "-o", str(state)], capsys)
+
+    assert code == 1 and "No PDF saved" in err
+    assert atypon.doi_pages.count(TF_FILE) == 1
+
+
 # ── uu library watch: get, for every DOI added to a list ───────────────────────
 
 CHAPTER = "10.1007/978-3-319-75553-3_9"

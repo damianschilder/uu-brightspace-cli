@@ -6,17 +6,20 @@ CLI builds that link and opens it in a window with your UU session. With `open`,
 PDF and opening or downloading it is up to you, as on any other day; with `get`, the window
 opens the PDF the article page names in its citation_pdf_url tag (the one Google Scholar
 reads), and you take over when it can't. Every PDF opened or downloaded there is saved, so one
-window works for every publisher without code per publisher. A download that isn't a PDF (a
-whole issue as a ZIP) is kept too, but doesn't count as the article. The window says on stderr
-which pages it opens and what it downloads, so you can see where it got stuck.
+window works for most publishers without code per publisher. Two kinds of site need a rule of
+their own (see _DOI_PAGE): one whose page names no PDF, and one whose "PDF" button opens a
+reader, a web page that shows the PDF, so no file ever reaches the window. A download that
+isn't a PDF (a whole issue as a ZIP) is kept too, but doesn't count as the article. The window
+says on stderr which pages it opens and what it downloads, so you can see where it got stuck.
 """
 
 from __future__ import annotations
 
+import re
 import sys
 import time
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from playwright.sync_api import (
     BrowserContext, Download, Error as PlaywrightError, Frame, Page, Response,
@@ -43,6 +46,27 @@ CITATION_PDF = """() => {
   const meta = document.querySelector('meta[name="citation_pdf_url"]')
   return meta && meta.content ? new URL(meta.content, location.href).href : null
 }"""
+
+# The links on a page that can lead to an article's PDF on Atypon's platform, as absolute addresses.
+PDF_LINKS = """() => [...document.querySelectorAll('a[href]')].map(a => a.href)
+  .filter(href => href.includes('/doi/')).slice(0, 500)"""
+
+# Publishers on Atypon's platform (Taylor & Francis, SAGE, ACM, Hogrefe, Wiley) keep an article at
+# /doi/<kind>/<doi>: full and abs are the article's page, epdf, reader and epub a reader that
+# shows the PDF inside a web page, pdf the PDF, which a browser is often sent on from to the
+# reader. Most of their pages carry no citation_pdf_url tag. Measured in the log of a service
+# that runs `get` (18 to 29-11-2026, hosts and statuses only): 0 of 27 at Taylor & Francis and 0
+# of 15 at SAGE saved a PDF, every one on an article page that answered 200 and named no PDF; and
+# of 4 windows where someone clicked "PDF" at Taylor & Francis, 3 ended on the reader without a
+# file. The file itself is at /doi/pdf/<doi>?download=true (at Wiley /doi/pdfdirect/<doi>), sent
+# as a download: the addresses Zotero's translators for these sites use (Atypon Journals, ACM
+# Digital Library, Wiley Online Library; read 29-11-2026). JSTOR's is
+# /stable/pdfplus/<id>.pdf?acceptTC=true (Zotero's JSTOR translator).
+# Not verified against the publishers' sites from here: that needs a UU session.
+_DOI_PAGE = re.compile(r"^/doi/(?:([a-z]+)/)?(10\.\d{4,9}/[^?#]+)$")
+READER_KINDS = frozenset({"epdf", "epub", "reader", "pdf", "pdfplus"})
+FILE_KINDS = frozenset({"pdfdirect"})
+_JSTOR_PAGE = re.compile(r"^/stable/(10\.\d{4,9}/[^/?#]+|[A-Za-z0-9.]+)$")
 
 
 def proxy_url(article: str) -> str:
@@ -77,6 +101,7 @@ def open_article(ctx: BrowserContext, article: str, out_dir: Path, doi: str | No
     others: list[Path] = []  # downloads that aren't a PDF
     fetched_at = 0.0  # when `get` opened the PDF; 0 while it hasn't
     login_tab: Page | None = None  # the tab that went through the proxy's login link
+    tried: set[str] = set()  # the files opened for a reader page: each one once
     try:
         page = window.new_page()
         try:
@@ -114,6 +139,14 @@ def open_article(ctx: BrowserContext, article: str, out_dir: Path, doi: str | No
                 print("[LIBRARY] The PDF didn't come by itself: open or download it in the window.",
                       file=sys.stderr)
                 fetch = False
+            # A tab on a publisher's reader, whoever opened it (you, with the "PDF" button, or
+            # the address a page named): no file comes from there, so open the file itself.
+            # Not while a PDF waits to be saved: /doi/pdf/ can also be the PDF itself.
+            if not found and (reader := _reader_file(pages, tried)):
+                file, page_url = reader
+                print("[LIBRARY] That page shows the PDF in a reader: opening the file itself: "
+                      f"{_where(file)}", file=sys.stderr)
+                _open_pdf(window, file, page_url)
             if login_tab and time.monotonic() > fetched_at + LOGIN_WAIT_S:
                 if not saved:  # a PDF that came as a download leaves its tab on the link as well
                     _close_if_refused(login_tab)
@@ -148,14 +181,70 @@ def _where(url: str) -> str:
 
 
 def _citation_pdf(pages: list[Page]) -> tuple[str, str] | None:
-    """The PDF address an open page names in its citation_pdf_url tag, and that page's address."""
+    """The PDF address an open page names, and that page's address: its citation_pdf_url tag, or
+    else the file its publisher keeps for it (linked_pdf)."""
     for page in pages:
         try:
-            pdf = page.evaluate(CITATION_PDF)
+            pdf = page.evaluate(CITATION_PDF) or linked_pdf(page.url, page.evaluate(PDF_LINKS))
         except PlaywrightError:
             continue  # on its way to the next page
         if pdf:
             return pdf, page.url
+    return None
+
+
+def _site(url: str) -> str:
+    """The publisher's host in url, which the proxy serves as www-jstor-org.utrechtuniversity…"""
+    return (urlparse(url).hostname or "").removesuffix(f".{PROXY_HOST}")
+
+
+def _same_doi(a: str, b: str) -> bool:
+    return unquote(a).lower() == unquote(b).lower()
+
+
+def reader_file(url: str) -> str | None:
+    """The PDF file behind a reader page at url, on its own site; None when url is no reader, or
+    is the file's own address already."""
+    parts = urlparse(url)
+    page = _DOI_PAGE.match(parts.path)
+    if not page or page[1] not in READER_KINDS or "download=true" in parts.query:
+        return None
+    kind = "pdfdirect" if "wiley" in _site(url) else "pdf"
+    return f"{parts.scheme}://{parts.netloc}/doi/{kind}/{page[2]}?download=true"
+
+
+def linked_pdf(page_url: str, links: list[str]) -> str | None:
+    """The PDF file of the article whose page is at page_url, for a page without a citation_pdf_url
+    tag; links are the addresses that page links to.
+
+    On Atypon's platform only when the page itself links to its own article's PDF or reader, as
+    Zotero does: a page without that link gives no access, or isn't on that platform at all (APA's
+    addresses look the same). A link to another article's PDF (a list of related articles) is not
+    this article's.
+    """
+    here = urlparse(page_url)
+    if "jstor" in _site(page_url) and (stable := _JSTOR_PAGE.match(here.path)):
+        return f"{here.scheme}://{here.netloc}/stable/pdfplus/{stable[1]}.pdf?acceptTC=true"
+    article = _DOI_PAGE.match(here.path)
+    if not article or article[1] in READER_KINDS | FILE_KINDS:
+        return None  # a reader is _reader_file's, in `open` as well
+    for link in links:
+        there = _DOI_PAGE.match(urlparse(link).path)
+        if there and there[1] in READER_KINDS | FILE_KINDS and _same_doi(there[2], article[2]):
+            return reader_file(link) or link
+    return None
+
+
+def _reader_file(pages: list[Page], tried: set[str]) -> tuple[str, str] | None:
+    """The file behind an open reader page that wasn't opened yet, and that page's address.
+
+    Once per file: where you have no access, the file's address sends the tab back to the reader.
+    """
+    for page in pages:
+        file = reader_file(page.url)
+        if file and file not in tried:
+            tried.add(file)
+            return file, page.url
     return None
 
 
@@ -198,8 +287,13 @@ def _close_if_refused(tab: Page) -> None:
 
 
 def _is_pdf(response: Response) -> bool:
+    """Is response a PDF that opened in a tab or a frame? One a tab was sent as an attachment is a
+    download: the page's download handler has it, and reading it here would fetch it twice."""
     content_type = response.headers.get("content-type", "")
-    return response.status == 200 and content_type.split(";")[0].strip() == "application/pdf"
+    if response.status != 200 or content_type.split(";")[0].strip() != "application/pdf":
+        return False
+    attachment = response.headers.get("content-disposition", "").lower().startswith("attachment")
+    return not (attachment and response.request.is_navigation_request())
 
 
 def _save(item: Download | Response, window: BrowserContext, out_dir: Path, name: str,

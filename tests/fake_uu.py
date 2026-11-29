@@ -326,6 +326,12 @@ PER_PAGE = 2
 ARTICLE = ('{meta}<h1>A fake article</h1><a id="pdf" href="{pdf}" target="_blank">View PDF</a>'
            '<a id="issue" href="/issue/download">Download full issue</a>')
 CITATION_PDF = '<meta name="citation_pdf_url" content="{url}">'
+# An article on Atypon's platform, as Taylor & Francis serves it: no citation_pdf_url tag, a "PDF"
+# button that opens the reader, and a list of related articles with PDF links of their own.
+ATYPON_ARTICLE = ('<h1>A fake article</h1>{pdf}'
+                  '<a href="/doi/full/10.1080/another.article">A related article</a>'
+                  '<a href="/doi/epdf/10.1080/another.article?needAccess=true">its PDF</a>')
+ATYPON_PDF_LINK = '<a id="pdf" href="/doi/epdf/{doi}?needAccess=true">PDF</a>'
 ARTICLE_PDF = b"%PDF-1.7\n% fake article\n"
 ISSUE_ZIP = b"PK\x03\x04% fake issue\n"
 
@@ -422,6 +428,9 @@ class FakeUU:
         self.after_library_login = f"{LIBRARY}/article"  # where the proxy sends you after UU's login
         self.proxy_refuses = False  # the proxy answers a PDF's login link with its own "not available"
         self.pdf_as_attachment = False  # the PDF comes as a download (Content-Disposition: attachment)
+        self.doi_pages: list[str] = []  # path and query of every /doi/ page asked of the proxy
+        self.doi_pdf_link = True    # an Atypon article page links to its reader (you have access)
+        self.doi_file_refused = False  # the file's own address sends you back to the reader
         self.elsewhere: list[str] = []  # requests for hosts this fake doesn't serve (aborted)
         self.gitlab_logins = 0      # completed sign-ins at GitLab
         self.gitlab_two_factor = False  # you turned on GitLab's own two-factor login
@@ -672,6 +681,8 @@ class FakeUU:
             you = f"<script>setTimeout(() => document.getElementById('{link}').click(), 300)</script>"
             clicks = by_hand and (self.clicks_pdf or self.clicks_issue)
             return _html(route, ARTICLE.format(meta=meta, pdf=self.article_pdf) + (you if clicks else ""))
+        if path.startswith("/doi/"):
+            return self._atypon(route, url, by_hand)
         if path == self.article_pdf or path.startswith("/content/pdf/"):  # SpringerLink's PDFs
             headers = {"Content-Type": "application/pdf"}
             if self.pdf_as_attachment:
@@ -682,6 +693,26 @@ class FakeUU:
                 "Content-Type": "application/zip",
                 "Content-Disposition": 'attachment; filename="issue 12.zip"',
             })
+        route.fulfill(status=404, body="not found")
+
+    def _atypon(self, route, url, by_hand: bool = False) -> None:
+        """A publisher on Atypon's platform behind the proxy: /doi/<kind>/<doi>."""
+        kind, _, doi = url.path.removeprefix("/doi/").partition("/")
+        self.doi_pages.append(url.path + (f"?{url.query}" if url.query else ""))
+        if kind == "full":
+            pdf = ATYPON_PDF_LINK.format(doi=doi) if self.doi_pdf_link else ""
+            you = "<script>setTimeout(() => document.getElementById('pdf').click(), 300)</script>"
+            clicks = by_hand and self.clicks_pdf and self.doi_pdf_link
+            return _html(route, ATYPON_ARTICLE.format(pdf=pdf) + (you if clicks else ""))
+        if kind == "epdf":
+            return _html(route, "<h1>A reader</h1><canvas></canvas>")
+        if kind == "pdf" and "download=true" in url.query and not self.doi_file_refused:
+            return route.fulfill(status=200, body=ARTICLE_PDF, headers={
+                "Content-Type": "application/pdf",
+                "Content-Disposition": 'attachment; filename="article.pdf"',
+            })
+        if kind == "pdf":  # a browser that asks for the PDF is sent on to the reader
+            return _redirect(route, f"{LIBRARY}/doi/epdf/{doi}?needAccess=true")
         route.fulfill(status=404, body="not found")
 
     # ── GitLab (git.science.uu.nl) ────────────────────────────────────────────
